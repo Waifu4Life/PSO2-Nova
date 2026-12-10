@@ -1,0 +1,12 @@
+# Never commit the game, Sony firmware, saves or builds: they are not ours to share.
+NovaData/
+Required Files/
+*.pkg
+*.vpk
+*.PUP
+*.pup
+work.bin
+*.rif
+game_host.exe
+__pycache__/
+*.pyc

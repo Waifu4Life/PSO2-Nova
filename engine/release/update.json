@@ -1,0 +1,9 @@
+{
+  "enabled": false,
+  "channel": "stable",
+  "feed_url": "",
+  "public_key": "",
+  "backup_public_keys": [],
+  "allow_loopback_http": false,
+  "qa": false
+}
