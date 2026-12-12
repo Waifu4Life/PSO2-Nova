@@ -1,4 +1,4 @@
-/* Modified for PSO2-Nova on 2026-12-10 and 2026-12-11 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
+/* Modified for PSO2-Nova on 2026-12-10, 2026-12-11 and 2026-12-12 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /*
  * The in-game overlay: the one C++ translation unit in this project, so Dear ImGui
  * (third_party/imgui/) stays out of every other file. overlay.h is the plain-C contract the rest of
@@ -365,7 +365,7 @@ static void set_osd(int level) { metrics_osd_set(level); settings_set_int("osd",
 static const char *const g_shortcuts[][3] = {
 	{"Menu bar", "Move the mouse to the top edge (Esc hides it)", "Tap the tab at the top centre (touch screen)"},
 	{"This menu (pauses the game)", "F10 (Esc closes it)", "Guide, or Back + Start together"},
-	{"On-screen stats: off, FPS, full", "F1", "\u2014"},
+	{"On-screen stats: off, minimal, FPS, full", "F1", "\u2014"},
 	{"Resolution: 1\u00d7 to 6\u00d7", "F2", "\u2014"},
 	{"Capture a frame (to captures/)", "F12", "\u2014"},
 	{"Mark the log (for a bug report: \"that just happened\")", "F5", "\u2014"},
@@ -485,8 +485,24 @@ static void page_display(void) {
 }
 static void page_performance(void) {
 	if (!ui::rows_begin("perf")) return;
-	ui::row("On-screen stats", "Frame rate and timings drawn over the game. F1 cycles them.");
-	{ static const char *const names[3] = {"Off##osd", "FPS##osd", "Full##osd"}; int lvl = metrics_osd_level(); if (ui::segmented(names, 3, &lvl)) set_osd(lvl); }
+	ui::row("On-screen stats", "Frame rate and timings drawn over the game. Minimal: the frame rate alone. F1 cycles them.");
+	{	/* PSO2-Nova (2026-12-12): Minimal is level 3 (metrics.c), shown second */
+		static const char *const names[4] = {"Off##osd", "Minimal##osd", "FPS##osd", "Full##osd"}; static const int lv[4] = {0, 3, 1, 2};
+		const int cur = metrics_osd_level(); int v = 0; for (int i = 0; i < 4; i++) if (lv[i] == cur) v = i;
+		if (ui::segmented(names, 4, &v)) set_osd(lv[v]);
+	}
+	ui::row("Stats Position", "The corner of the screen the stats are drawn in.");
+	{	static const char *const names[4] = {"Top Left##oc", "Top Right##oc", "Bottom Left##oc", "Bottom Right##oc"};
+		int v = settings_int("osd_corner", 0); if (v < 0 || v > 3) v = 0;
+		if (ui::segmented(names, 4, &v)) { settings_set_int("osd_corner", v); settings_save(); }
+	}
+	ui::row("Stats Colour", "The colour of the stats' text. Black is drawn on a light panel.");
+	{	static const char *const ids[6] = {"black", "white", "green", "blue", "red", "yellow"},
+		                         *const names[6] = {"Black##ok", "White##ok", "Green##ok", "Blue##ok", "Red##ok", "Yellow##ok"};
+		char cur[16]; settings_str("osd_color", "white", cur, sizeof cur);
+		int v = 1; for (int i = 0; i < 6; i++) if (!std::strcmp(cur, ids[i])) v = i;
+		if (ui::segmented(names, 6, &v)) { settings_set_str("osd_color", ids[v]); settings_save(); }
+	}
 	ui::row("Frame rate now");
 	{ char b[32]; std::snprintf(b, sizeof b, "%.0f fps", metrics_fps()); ImGui::PushFont(nullptr, ImGui::GetFontSize() * 1.6f); ImGui::TextUnformatted(b); ImGui::PopFont(); }
 	ui::rows_end();
@@ -665,6 +681,13 @@ static void page_controls(void) {
 		{	static const char *const ids[3] = {"ps", "xbox", "nintendo"}, *const names[3] = {"PlayStation##bn", "Xbox##bn", "Nintendo##bn"};
 			int v = window_bind_names();
 			if (ui::segmented(names, 3, &v)) { settings_set_str("button_names", ids[v]); settings_save(); }
+		}
+		if (game_option("button_icons")) {   /* PSO2-Nova (2026-12-12): the game's own button pictures (packs/PCSG00351/buttons.c) */
+			ui::row("In-Game Button Icons", "The button pictures in the game's menus, prompts and battle palettes. Auto follows the controller in your hands (PlayStation pictures with keyboard and mouse). Nintendo names the buttons by place: A right, B bottom, Y left, X top.");
+			static const char *const ids[4] = {"auto", "ps", "xbox", "nintendo"}, *const names[4] = {"Auto##bi", "PlayStation##bi", "Xbox##bi", "Nintendo##bi"};
+			char cur[16]; settings_str("button_icons", "auto", cur, sizeof cur);
+			int v = 0; for (int i = 1; i < 4; i++) if (!std::strcmp(cur, ids[i])) v = i;
+			if (ui::segmented(names, 4, &v)) { settings_set_str("button_icons", ids[v]); settings_save(); }
 		}
 		ui::rows_end();
 	}
@@ -878,8 +901,11 @@ static void open_page(int tab) { g_select_tab = tab; overlay_open(); }
 
 /* Size host panels from the usable viewport, including short
  * windows and fullscreen. The game renders its own UI at its usual scale. */
+/* PSO2-Nova (2026-12-12): up to 1080p as before (1.55 there); past it the menu keeps 1080p's share of the screen
+ * instead of staying 1080p's size (it was tiny on a 4K screen with the game drawing at the real resolution) */
 static float panel_scale(float width, float height) {
-	return fmaxf(0.78f, fminf(1.55f, fminf(width / 960.0f, height / 544.0f)));
+	const float fit = fminf(width / 960.0f, height / 544.0f);
+	return fmaxf(0.78f, fit <= 2.0f ? fminf(1.55f, fit) : 1.55f * fit / 2.0f);
 }
 struct PanelStyle {
 	explicit PanelStyle(float scale) {
@@ -1065,9 +1091,9 @@ static void menu_view(void) {
 		ImGui::EndMenu();
 	}
 	if (ImGui::BeginMenu("On-screen stats")) {
-		static const char *const names[3] = {"Off", "FPS", "Full"};
+		static const char *const names[4] = {"Off", "Minimal", "FPS", "Full"}; static const int lv[4] = {0, 3, 1, 2};   /* (PSO2-Nova: Minimal) */
 		int lvl = metrics_osd_level();
-		for (int i = 0; i < 3; i++) if (ImGui::MenuItem(names[i], nullptr, lvl == i)) set_osd(i);
+		for (int i = 0; i < 4; i++) if (ImGui::MenuItem(names[i], nullptr, lvl == lv[i])) set_osd(lv[i]);
 		ImGui::Separator();
 		if (ImGui::MenuItem("Cycle", "F1")) metrics_osd_cycle();
 		ImGui::EndMenu();
@@ -1266,12 +1292,24 @@ static char g_osd[6][40]; static int g_nosd;   /* the overlay's lines this frame
 int overlay_draws_hud(void) { return g_ctx && g_has_window; }
 static void build_marks(void) {
 	ImDrawList *dl = g_intro ? ImGui::GetForegroundDrawList() : ImGui::GetBackgroundDrawList();   /* over the game's frame (LOAD), under the bar and its menus; over the touch card */
-	if (g_nosd) {   /* the overlay: a translucent dark panel at the top-left corner with the lines, as the bitmap version drew it (metrics.c); below the bar while that's down */
+	if (g_nosd) {   /* the overlay: a translucent panel in a corner with the lines, as the bitmap version drew it (metrics.c); below the bar while that's down */
 		ImFont *font = ImGui::GetFont(); float fs = ImGui::GetFontSize() * 2.0f;   /* the embedded bitmap font at an integer multiple: crisp */
-		const float x = 8, y = 8 + g_bar_h * g_bar_vis, pad = 6, lh = fs + 2; float wmax = 0;
+		const float pad = 6, lh = fs + 2; float wmax = 0;
 		for (int i = 0; i < g_nosd; i++) { ImVec2 sz = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, g_osd[i]); if (sz.x > wmax) wmax = sz.x; }
-		dl->AddRectFilled(ImVec2(x, y), ImVec2(x + wmax + 2 * pad, y + g_nosd * lh + 2 * pad), IM_COL32(0, 0, 0, 170));
-		for (int i = 0; i < g_nosd; i++) dl->AddText(font, fs, ImVec2(x + pad, y + pad + i * lh), IM_COL32(255, 255, 255, 255), g_osd[i]);
+		/* PSO2-Nova (2026-12-12): the corner (settings "osd_corner": 0 top left, 1 top right, 2 bottom left, 3 bottom right) and
+		 * the text's colour ("osd_color"); black text gets a light panel, every other colour the dark one */
+		const ImVec2 ds = ImGui::GetIO().DisplaySize; const float pw = wmax + 2 * pad, ph = g_nosd * lh + 2 * pad;
+		int corner = settings_int("osd_corner", 0); if (corner < 0 || corner > 3) corner = 0;
+		const float x = corner & 1 ? ds.x - 8 - pw : 8, y = corner & 2 ? ds.y - 8 - ph : 8 + g_bar_h * g_bar_vis;
+		char cb[16]; const char *cn = settings_str("osd_color", "white", cb, sizeof cb);
+		ImU32 tc = IM_COL32(255, 255, 255, 255), bg = IM_COL32(0, 0, 0, 170);
+		if (!std::strcmp(cn, "black")) { tc = IM_COL32(0, 0, 0, 255); bg = IM_COL32(255, 255, 255, 170); }
+		else if (!std::strcmp(cn, "green")) tc = IM_COL32(60, 230, 90, 255);
+		else if (!std::strcmp(cn, "blue")) tc = IM_COL32(80, 160, 255, 255);
+		else if (!std::strcmp(cn, "red")) tc = IM_COL32(255, 70, 60, 255);
+		else if (!std::strcmp(cn, "yellow")) tc = IM_COL32(255, 220, 40, 255);
+		dl->AddRectFilled(ImVec2(x, y), ImVec2(x + pw, y + ph), bg);
+		for (int i = 0; i < g_nosd; i++) dl->AddText(font, fs, ImVec2(x + pad, y + pad + i * lh), tc, g_osd[i]);
 	}
 	if (g_rear[2] > 0) dl->AddRect(ImVec2(g_rear[0], g_rear[1]), ImVec2(g_rear[0] + g_rear[2], g_rear[1] + g_rear[3]), IM_COL32(255, 170, 60, 140), 0.0f, 2.0f);   /* (rounding 0, thickness 2: ImGui 1.92.8+ argument order -- the old (0, 0, 2.0f) put 2 in `flags`, an ImGui user-error assert) */
 	for (int i = 0; i < g_nmarks; i++) {

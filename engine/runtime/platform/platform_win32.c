@@ -1,3 +1,4 @@
+/* Modified for PSO2-Nova on 2026-12-12 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /* platform.h on Windows (llvm-mingw, UCRT) */
 #undef _WIN32_WINNT   /* (win32_compat.h, force-included, brought mingw's default: Windows 7) */
 #define _WIN32_WINNT 0x0A00   /* Windows 10 and later (SetProcessInformation's power throttling) */
@@ -6,6 +7,8 @@
 #include <windows.h>
 #include <timeapi.h>
 #include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
 #include "platform.h"
 #include <pthread.h>   /* (winpthreads: kernel.c names threads through it, so it has the names) */
 
@@ -45,11 +48,28 @@ size_t plat_page_size(void) { static size_t ps; if (!ps) { SYSTEM_INFO si; GetSy
 #define MAX_HOOKS 4
 static PlatFaultHook hooks[MAX_HOOKS]; static int nhooks;
 static PlatCrashFn crash_fn;
+/* PSO2-Nova diagnostic (2026-12-12), RECOMP_FAULT_TRACE=1: each code address whose store a hook claimed (the GPU
+ * backend's texture watch: the game rewriting a cached texture) is logged once, as an offset into game_host.exe, with
+ * the host address written -- `nm game_host.exe` names the recompiled function (fn_<guest address>) that wrote it. */
+static void fault_trace(EXCEPTION_POINTERS *ep, void *addr) {
+	static int on = -1; if (on < 0) on = getenv("RECOMP_FAULT_TRACE") != 0;
+	if (!on) return;
+	static long nlog; if (nlog >= 4000) return;
+	extern uint8_t *recomp_mem;
+	const uintptr_t rip = (uintptr_t)ep->ExceptionRecord->ExceptionAddress, base = (uintptr_t)GetModuleHandleA(0);
+	void *bt[10]; USHORT n = CaptureStackBackTrace(0, 10, bt, 0);
+	char line[512]; int k = snprintf(line, sizeof line, "    fault trace: guest %#x by %#llx <-", (unsigned)((uint8_t *)addr - recomp_mem), (unsigned long long)(0x140000000ull + rip - base));
+	for (USHORT i = 0; i < n && k < (int)sizeof line - 24; i++) {   /* the handler's own frames first: only the image's addresses past the fault matter */
+		const uintptr_t a = (uintptr_t)bt[i];
+		if (a - base < 0x10000000u) k += snprintf(line + k, sizeof line - k, " %#llx", (unsigned long long)(0x140000000ull + a - base));
+	}
+	nlog++; fprintf(stderr, "%s\n", line);
+}
 static LONG CALLBACK on_vectored(EXCEPTION_POINTERS *ep) {
 	if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || ep->ExceptionRecord->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
 	void *addr = (void *)ep->ExceptionRecord->ExceptionInformation[1];
 	DWORD saved = GetLastError();
-	for (int i = nhooks - 1; i >= 0; i--) if (hooks[i](addr)) { SetLastError(saved); return EXCEPTION_CONTINUE_EXECUTION; }
+	for (int i = nhooks - 1; i >= 0; i--) if (hooks[i](addr)) { fault_trace(ep, addr); SetLastError(saved); return EXCEPTION_CONTINUE_EXECUTION; }
 	if (lazy_commit(addr)) { SetLastError(saved); return EXCEPTION_CONTINUE_EXECUTION; }
 	SetLastError(saved);
 	return EXCEPTION_CONTINUE_SEARCH;

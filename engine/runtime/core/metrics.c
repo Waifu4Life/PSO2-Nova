@@ -1,3 +1,4 @@
+/* Modified for PSO2-Nova on 2026-12-12 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /*
  * Performance metrics for a play session: how fast the game is actually running, where the host's
  * own time goes, and whether the guest clock is keeping pace with real time. Three outputs share
@@ -265,6 +266,11 @@ static void draw_glyph(uint8_t *buf, int stride_px, char ch, int x, int y) {
 static uint8_t *osd_buf[2]; static int osd_live, osd_w, osd_h;
 static int osd_level_v = -1;   /* -1: RECOMP_OSD not read yet */
 static char line_full[6][40]; static int n_full;
+/* PSO2-Nova (2026-12-12): level 3 is Minimal -- the frame rate alone ("60 FPS"), none of the frame times. Numbered 3 so
+ * the settings already saved (0 off, 1 FPS, 2 full) keep their meaning; F1 and the menus order them off, minimal, FPS, full. */
+static char line_min[40];
+static int osd_nlines(int level) { return level == 2 ? n_full : level == 1 || level == 3 ? (n_full ? 1 : 0) : 0; }
+static const char *osd_line(int level, int i) { return level == 3 ? line_min : line_full[i]; }
 
 int metrics_osd_level(void) {   /* F1 (the window's event thread) writes it, every present reads it: atomic */
 	int v = __atomic_load_n(&osd_level_v, __ATOMIC_RELAXED);
@@ -272,14 +278,17 @@ int metrics_osd_level(void) {   /* F1 (the window's event thread) writes it, eve
 		extern int settings_has(const char *key); extern int settings_int(const char *key, int def);   /* the environment over the game's settings.ini (overlay menu), as render_scale_init (gfx_gpu.c) does */
 		const char *e = getenv("RECOMP_OSD");
 		v = e ? atoi(e) : settings_has("osd") ? settings_int("osd", 0) : 0;   /* default 0: see this file's header comment */
-		if (v < 0 || v > 2) v = 0;
+		if (v < 0 || v > 3) v = 0;
 		__atomic_store_n(&osd_level_v, v, __ATOMIC_RELAXED);
 	}
 	return v;
 }
-void metrics_osd_cycle(void) { pthread_mutex_lock(&mx); __atomic_store_n(&osd_level_v, (metrics_osd_level() + 1) % 3, __ATOMIC_RELAXED); pthread_mutex_unlock(&mx); }
+void metrics_osd_cycle(void) {   /* off -> minimal -> FPS -> full -> off */
+	static const int next[4] = {3, 2, 0, 1};
+	pthread_mutex_lock(&mx); __atomic_store_n(&osd_level_v, next[metrics_osd_level()], __ATOMIC_RELAXED); pthread_mutex_unlock(&mx);
+}
 void metrics_osd_set(int level) {
-	if (level < 0) level = 0; if (level > 2) level = 2;
+	if (level < 0) level = 0; if (level > 3) level = 3;
 	pthread_mutex_lock(&mx); __atomic_store_n(&osd_level_v, level, __ATOMIC_RELAXED); pthread_mutex_unlock(&mx);
 }
 
@@ -292,18 +301,18 @@ void metrics_osd_set(int level) {
 int metrics_osd_lines(char (*out)[40], int max) {
 	int level = metrics_osd_level(), n = 0;
 	pthread_mutex_lock(&mx);
-	int want = level >= 2 ? n_full : level == 1 ? (n_full ? 1 : 0) : 0;
-	for (; n < want && n < max; n++) snprintf(out[n], 40, "%s", line_full[n]);
+	int want = osd_nlines(level);
+	for (; n < want && n < max; n++) snprintf(out[n], 40, "%s", osd_line(level, n));
 	pthread_mutex_unlock(&mx);
 	return n;
 }
 /* rebuilds the overlay bitmap for `level` (0 clears it, 1 just the FPS/frame-time line, 2 all of
  * line_full) into the off-screen buffer and publishes it; caller holds mx */
 static void rebuild_osd(int level) {
-	int nlines = level >= 2 ? n_full : (level == 1 ? 1 : 0);
+	int nlines = osd_nlines(level);
 	if (!nlines) { osd_w = osd_h = 0; return; }
 	int maxlen = 0;
-	for (int i = 0; i < nlines; i++) { int l = (int)strlen(line_full[i]); if (l > maxlen) maxlen = l; }
+	for (int i = 0; i < nlines; i++) { int l = (int)strlen(osd_line(level, i)); if (l > maxlen) maxlen = l; }
 	if (maxlen > OSD_MAX_COLS) maxlen = OSD_MAX_COLS;
 	int w = OSD_MARGIN * 2 + maxlen * CHAR_W, h = OSD_MARGIN * 2 + nlines * CHAR_H;
 	if (!osd_buf[0]) { osd_buf[0] = malloc((size_t)4 * OSD_MAX_W * OSD_MAX_H); osd_buf[1] = malloc((size_t)4 * OSD_MAX_W * OSD_MAX_H); }
@@ -311,7 +320,7 @@ static void rebuild_osd(int level) {
 	uint8_t *b = osd_buf[1 - osd_live];
 	for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { uint8_t *p = b + 4 * (y * w + x); p[0] = p[1] = p[2] = 0; p[3] = 170; }   /* translucent dark panel */
 	for (int i = 0; i < nlines; i++) {
-		const char *s = line_full[i];
+		const char *s = osd_line(level, i);
 		for (int c = 0; s[c] && c < OSD_MAX_COLS; c++) draw_glyph(b, w, s[c], OSD_MARGIN + c * CHAR_W, OSD_MARGIN + i * CHAR_H);
 	}
 	osd_w = w; osd_h = h; osd_live = 1 - osd_live;
@@ -408,6 +417,7 @@ static void maybe_tick(uint64_t now) {
 	snprintf(line_full[4], sizeof line_full[4], "CPU %.0f%% THREADS %d", cpu, threads);
 	snprintf(line_full[5], sizeof line_full[5], "AUDIO %uMS Q %u UNDERRUN", am, au);
 	n_full = 6;
+	snprintf(line_min, sizeof line_min, "%.0f FPS", fps);
 
 	rebuild_osd(metrics_osd_level());
 	maybe_dump_osd();

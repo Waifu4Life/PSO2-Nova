@@ -1,3 +1,4 @@
+/* Modified for PSO2-Nova on 2026-12-12 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /*
  * Phantasy Star Nova (PCSG00351): the game's button pictures, to match confirm_button and the controller in your hands
  * (packs/PCSG00351/hooks.c psn_action has the confirm swap). Built into this game alone, as hooks.c.
@@ -133,12 +134,14 @@ static const Stroke G_T[] = {S(.06f, 0, .94f, 0), S(.5f, 0, .5f, 1)};
 static const Stroke G_S[] = {A(.5f, .26f, .26f, 150, 270), A(.5f, .26f, .26f, -90, 25), A(.5f, .74f, .26f, -30, 90), A(.5f, .74f, .26f, 90, 210),
 	S(.29f, .38f, .71f, .62f)};
 static const Stroke G_MENU[] = {S(.1f, .2f, .9f, .2f), S(.1f, .5f, .9f, .5f), S(.1f, .8f, .9f, .8f)};
+static const Stroke G_Z[] = {S(.1f, 0, .9f, 0), S(.9f, 0, .1f, 1), S(.1f, 1, .9f, 1)};   /* PSO2-Nova: ZL / ZR */
 #undef S
 #undef A
 typedef struct { const Stroke *s; int n; float aspect; } Glyph;   /* aspect: the box's width / height */
 #define GL(g, asp) {g, (int)(sizeof g / sizeof g[0]), asp}
 static const Glyph glyph_A = GL(G_A, .86f), glyph_B = GL(G_B, .72f), glyph_X = GL(G_X, .8f), glyph_Y = GL(G_Y, .84f),
-                   glyph_L = GL(G_L, .66f), glyph_R = GL(G_R, .74f), glyph_T = GL(G_T, .78f), glyph_S = GL(G_S, .7f), glyph_MENU = GL(G_MENU, 1.f);
+                   glyph_L = GL(G_L, .66f), glyph_R = GL(G_R, .74f), glyph_T = GL(G_T, .78f), glyph_S = GL(G_S, .7f), glyph_MENU = GL(G_MENU, 1.f),
+                   glyph_Z = GL(G_Z, .74f);
 #undef GL
 static float glyph_d(const Glyph *g, V2 p, float x, float y, float h) {   /* distance to the glyph's strokes, the box at (x, y), h high */
 	const float w = h * g->aspect; float d = 1e9f;
@@ -199,6 +202,45 @@ static void draw_xbox(float (*px)[4], int w, int h, int kind, int bumpers) {
 	}
 }
 
+/* PSO2-Nova (2026-12-12): one picture for a Nintendo controller. Its buttons are named by place, as the game's actions
+ * are: A on the right (Circle's place), B at the bottom (Cross), Y on the left (Square), X on top (Triangle) -- dark discs
+ * with white letters, as the Switch's own; L / R or ZL / ZR for the shoulders as the L and R buttons setting maps them,
+ * L R for L1 R1, ZL ZR for L2 R2, LS RS for the stick clicks. */
+static void draw_nintendo(float (*px)[4], int w, int h, int kind, int bumpers) {
+	for (int i = 0; i < w * h; i++) px[i][0] = px[i][1] = px[i][2] = px[i][3] = 0;
+	const float cx = w * .5f, cy = h * .5f;
+	if (kind <= TRIANGLE) {
+		const float r = (w < h ? w : h) * .5f - .4f, sw = r > 9 ? 1.6f : 1.25f;
+		const Glyph *g = kind == CIRCLE ? &glyph_A : kind == CROSS ? &glyph_B : kind == SQUARE ? &glyph_Y : &glyph_X;
+		const float gh = r * 1.05f, gx = cx - gh * g->aspect * .5f, gy = cy - gh * .5f;
+		for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+			const V2 p = {x + .5f, y + .5f}; float *o = px[y * w + x];
+			const float dc = hypotf(p.x - cx, p.y - cy);
+			over(o, DISC, cov(dc - r));
+			over(o, RIM, cov(fabsf(dc - (r - .7f)) - .6f));
+			over(o, WHITE, cov(glyph_d(g, p, gx, gy, gh) - sw * .5f));
+		}
+		return;
+	}
+	const int left = kind == PILL_L || kind == PILL_L1 || kind == PILL_L2 || kind == STICK_L3;
+	const Glyph *g1, *g2;   /* g1 may be the only letter (g2 0) */
+	if (kind == STICK_L3 || kind == STICK_R3) { g1 = left ? &glyph_L : &glyph_R; g2 = &glyph_S; }
+	else if (kind == PILL_L1 || kind == PILL_R1 || ((kind == PILL_L || kind == PILL_R) && bumpers)) { g1 = left ? &glyph_L : &glyph_R; g2 = 0; }
+	else { g1 = &glyph_Z; g2 = left ? &glyph_L : &glyph_R; }
+	const float rr = h * .5f - .5f, sw = h > 16 ? 1.5f : 1.2f, gh = h * .52f, gap = gh * .12f;
+	const float tw = gh * (g1->aspect + (g2 ? g2->aspect : 0)) + (g2 ? gap : 0), gx = cx - tw * .5f, gy = cy - gh * .5f;
+	for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+		const V2 p = {x + .5f, y + .5f}; float *o = px[y * w + x];
+		const float qx = fabsf(p.x - cx) - (w * .5f - .5f - rr), qy = fabsf(p.y - cy) - (h * .5f - .5f - rr);
+		const float db = (qx > 0 && qy > 0 ? hypotf(qx, qy) : (qx > qy ? qx : qy)) - rr;
+		over(o, DISC, cov(db));
+		over(o, RIM, cov(fabsf(db + .7f) - .6f));
+		float d = glyph_d(g1, p, gx, gy, gh);
+		if (g2) { const float d2 = glyph_d(g2, p, gx + gh * g1->aspect + gap, gy, gh); if (d2 < d) d = d2; }
+		over(o, WHITE, cov(d - sw * .5f));
+	}
+}
+
 /* ---- the atlases the game uploaded, and what is in them now */
 typedef struct {
 	uint32_t addr; int bx0, by0, bx1, by1;   /* the blocks any picture touches */
@@ -219,7 +261,8 @@ static uint32_t sig_of(const Atlas *a, uint32_t addr) {
 }
 static int wanted_state(void) {
 	char s[16]; const char *m = settings_str("button_icons", "auto", s, sizeof s);
-	int fam = !strcmp(m, "xbox") ? 1 : !strcmp(m, "ps") ? 0 : (window_kbm_active() ? 0 : window_pad_family() == 1);
+	const int pf = window_pad_family();   /* PSO2-Nova: Nintendo pictures too (family 2) */
+	int fam = !strcmp(m, "xbox") ? 1 : !strcmp(m, "nintendo") ? 2 : !strcmp(m, "ps") ? 0 : (window_kbm_active() ? 0 : pf == 1 || pf == 2 ? pf : 0);
 	char c[16]; const int swap = !strcmp(settings_str("confirm_button", "circle", c, sizeof c), "cross");
 	return fam * 2 + swap;
 }
@@ -240,8 +283,8 @@ static void apply(int ai, int state) {
 		const Icon *ic = &a->icons[i]; int kind = ic->kind;
 		if (swap && ic->menu && (kind == CIRCLE || kind == CROSS)) kind = kind == CIRCLE ? CROSS : CIRCLE;
 		const int ox = ic->x - f->bx0 * 4, oy = ic->y - f->by0 * 4;
-		if (fam == 1 && ic->w <= 64 && ic->h <= 64) {
-			draw_xbox(pic, ic->w, ic->h, kind, bump);
+		if (fam >= 1 && ic->w <= 64 && ic->h <= 64) {
+			if (fam == 2) draw_nintendo(pic, ic->w, ic->h, kind, bump); else draw_xbox(pic, ic->w, ic->h, kind, bump);
 			for (int y = 0; y < ic->h; y++) for (int x = 0; x < ic->w; x++) {
 				uint8_t *o = img[(oy + y) * W + ox + x]; const float *p = pic[y * ic->w + x];
 				for (int k = 0; k < 3; k++) o[k] = (uint8_t)lroundf(p[k]); o[3] = (uint8_t)lroundf(p[3] * 255);
@@ -269,7 +312,7 @@ static void apply(int ai, int state) {
 	{	const char *dir = getenv("RECOMP_PSN_ICON_DUMP");   /* (as below: what this wrote) */
 		if (dir) { char path[600]; snprintf(path, sizeof path, "%s/%s_state%d.bc2", dir, a->name, state);
 			FILE *o = fopen(path, "wb"); if (o) { fwrite(G(f->addr), 1, (size_t)a->w * a->h, o); fclose(o); } } }
-	if (icon_trace()) fprintf(stderr, "    psn icons: %s at %#x: %s pictures%s (frame %llu)\n", a->name, f->addr, fam ? "Xbox" : "PlayStation",
+	if (icon_trace()) fprintf(stderr, "    psn icons: %s at %#x: %s pictures%s (frame %llu)\n", a->name, f->addr, fam == 2 ? "Nintendo" : fam ? "Xbox" : "PlayStation",
 	                          swap ? ", Circle and Cross traded in the menus" : "", (unsigned long long)display_frames());
 }
 static void psn_icons_upload(uint32_t data, uint32_t format, int w, int h) {

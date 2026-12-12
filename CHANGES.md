@@ -18,6 +18,16 @@ Based on Phantasy Star Nova Recomp 0.1.0 Beta 4. Each changed source file has a 
 - **Real mouse look:** the mouse now turns the field camera directly, by how far it moves, instead of pretending to
   be the right stick (whose speed-up curve made it feel capped and slow). New hook `psn_mouse_look` on the camera's
   turn update `fn_8188385e`. (`hooks.c`, `pack.toml`: needs a full recompile)
+- **On-screen stats:** a **Minimal** level (the frame rate alone, "60 FPS") between Off and FPS, in F10 > Performance,
+  the menu bar and F1's cycle; new rows **Stats Position** (any corner) and **Stats Colour** (black, white, green, blue,
+  red, yellow; black on a light panel). (`metrics.c`, `overlay.cpp`)
+- **Nintendo button icons:** the game's button pictures (menus, prompts, battle palettes) could already be PlayStation or
+  Xbox; a Nintendo controller now gets its own: A right, B bottom, Y left, X top, L / R / ZL / ZR, LS / RS. New F10
+  Controls row **In-Game Button Icons** (Auto, PlayStation, Xbox, Nintendo). (`buttons.c`, `overlay.cpp`)
+- **Diagnostic:** `RECOMP_FAULT_TRACE=1` logs which game code rewrites a texture the renderer holds, with its callers.
+  Off by default. (`platform_win32.c`)
+- **F10 menu scales past 1080p:** it used to stop growing at 1080p's size, so on a 4K screen (with Windows' DPI override
+  set to Application) it was tiny; it now keeps the same share of the screen. (`overlay.cpp`)
 - **Item slots can be held:** a slot key (or the macro) now touches the slot for as long as you hold it, instead of a
   fixed 0.1 s tap, so Techniques can be charged. (`window.c`)
 - **Removed:** the touch-screen and gyro rows and the controller's touch cursor, the fixed PS TV buttons ("Other shoulder
