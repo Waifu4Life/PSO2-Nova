@@ -1,3 +1,4 @@
+/* Modified for PSO2-Nova on 2026-12-12 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /*
  * Picks the rendering backend: the SDL_GPU/SPIR-V backend (gfx_gpu.c) by default (since
  * 2026-10-06, when every test frame of the three games matched the interpreter on it; without a GPU
@@ -235,6 +236,64 @@ static void point_draw_seen(const GfxDraw *d) {
 	if (n < 8) { n++; fprintf(stderr, "    gfx: frame %llu: point sprite draw, %u points, polygon mode %u, width %u, vprog %#x fprog %#x\n", (unsigned long long)presented, d->count, d->polygon_mode, d->point_line_width, d->vprog, d->fprog); }
 	if (cap == 1) { cap = 2; gfxcap_request(); fprintf(stderr, "capture requested (RECOMP_CAPTURE_ON_POINTS)\n"); }
 }
+/* PSO2-Nova: outlined text, outlines first. Phantasy Star Nova draws a message as one draw of quads, cell by cell: four
+ * black copies of the cell (its outline, +-0.8 px) and then the white cell. The Japanese font has a whole glyph in each
+ * cell, but the English patch cuts its text into 21-px cells wherever they fall, letters split across two cells -- and
+ * each cell's black outline, drawn after the cell before it, lands on that cell's white edge: the "g" of "Regarding"
+ * cut, the "k" of "took" split, a dark notch at most cell edges. The Vita draws it the same (the software path at
+ * 960x544 shows it too). Here such a draw is drawn with every outline quad first, then every white one, each group in
+ * the game's own order: from a reordered copy of its vertex records in a guest scratch ring (as gfx_gpu.c's
+ * lines_as_quads draws from one); the game's own buffer is never written.
+ * Recognised by its shape alone: u16 indices in the plain quad pattern (4k + 0 1 2 0 2 3), a u8x4 colour and a float2
+ * texture coordinate in one stream, and every quad that isn't black preceded by a black one with the same texture
+ * coordinates. settings "text_outline_order" 0 / RECOMP_TEXT_OUTLINE_ORDER=0: off. */
+extern uint32_t guest_alloc(uint32_t size, uint32_t align) __attribute__((weak));
+static int outline_order_on(void) {
+	static int v = -1;
+	if (v < 0) { const char *e = getenv("RECOMP_TEXT_OUTLINE_ORDER"); v = e && *e ? atoi(e) != 0 : settings_int("text_outline_order", 1) != 0; }
+	return v;
+}
+enum { OL_RING = 1u << 20 };   /* (a draw's copy is never overwritten before the frames after it are long drawn) */
+static uint32_t ol_ring, ol_pos;
+static int ol_black(const uint8_t *c, uint32_t stride) {   /* a quad's four colours (c: its first vertex's): all black, not transparent */
+	for (uint32_t v = 0; v < 4; v++, c += stride) if (c[0] | c[1] | c[2] || !c[3]) return 0;
+	return 1;
+}
+static int outline_reorder(const GfxDraw *d, int *stream, uint32_t *copy) {   /* (under the lock) 1: draw stream *stream from *copy */
+	if (!outline_order_on() || d->prim != 0 || !d->indices || d->index_format || d->count < 12 || d->count % 6 || d->count > 6 * 4096) return 0;
+	int col = -1, uv = -1;
+	for (int i = 0; i < d->nattr && i < 16; i++) {
+		if (d->attr[i].format == 4 && d->attr[i].comps == 4 && col < 0) col = i;   /* (SCE_GXM_ATTRIBUTE_FORMAT_U8N) */
+		else if (d->attr[i].format == 9 && d->attr[i].comps == 2 && uv < 0) uv = i;   /* (F32) */
+	}
+	if (col < 0 || uv < 0 || d->attr[col].stream != d->attr[uv].stream || d->attr[col].stream >= 16) return 0;
+	const int s = d->attr[col].stream; const uint32_t stride = d->stride[s], vb = d->stream[s], q = d->count / 6;
+	if (!vb || stride < 12 || stride > 256) return 0;
+	const uint32_t co = d->attr[col].offset, uo = d->attr[uv].offset, qb = 4 * stride, n = q * qb;
+	if (co + 4 > stride || uo + 8 > stride || n > OL_RING / 4) return 0;
+	static const uint8_t pat[6] = {0, 1, 2, 0, 2, 3};
+	for (uint32_t k = 0; k < q; k++) for (int j = 0; j < 6; j++) if (RD16(d->indices + 2 * (6 * k + (uint32_t)j)) != 4 * k + pat[j]) return 0;
+	const uint8_t *src = G(vb); uint32_t nblack = 0;
+	for (uint32_t k = 0; k < q; k++) {
+		const uint8_t *qk = src + k * qb;
+		if (ol_black(qk + co, stride)) { nblack++; continue; }
+		if (!k || !ol_black(qk - qb + co, stride)) return 0;   /* (a quad that isn't an outlined cell: not this kind of draw) */
+		for (uint32_t v = 0; v < 4; v++) if (memcmp(qk + v * stride + uo, qk - qb + v * stride + uo, 8)) return 0;
+	}
+	if (!nblack || nblack == q) return 0;
+	if (!ol_ring) {
+		static int failed; if (failed) return 0;
+		if (!guest_alloc || !(ol_ring = guest_alloc(OL_RING, 64))) { failed = 1; return 0; }
+		fprintf(stderr, "    gfx: outlined text drawn outlines first (settings text_outline_order)\n");
+	}
+	if (ol_pos + n > OL_RING) ol_pos = 0;
+	const uint32_t at = ol_ring + ol_pos; ol_pos = (ol_pos + n + 63) & ~63u;
+	uint8_t *dst = G(at); uint32_t o = 0;
+	for (int pass = 1; pass >= 0; pass--)   /* the outlines, then the rest */
+		for (uint32_t k = 0; k < q; k++) if (ol_black(src + k * qb + co, stride) == pass) { memcpy(dst + o, src + k * qb, qb); o += qb; }
+	*stream = s; *copy = at;
+	return 1;
+}
 static void draw_now(const GfxDraw *d) {   /* (under the lock) */
 	GfxDraw tmp;
 	{	/* RECOMP_LOG_FPROG=<hex fprog>: each draw with that fragment program logs the time and its default fragment uniforms'
@@ -255,6 +314,8 @@ static void draw_now(const GfxDraw *d) {   /* (under the lock) */
 	}
 	bloom_composite_init();
 	uint16_t saved[64]; int lo = 0, n = 0; const int patched = composite_patch(d, saved, &lo, &n);   /* (bloom strength, brightness) */
+	int ol_s = 0; uint32_t ol_copy = 0;
+	if (outline_reorder(d, &ol_s, &ol_copy)) { if (d != &tmp) { tmp = *d; d = &tmp; } tmp.stream[ol_s] = ol_copy; }   /* (PSO2-Nova: outlined text) */
 	if (gpu_backend()) gfx_gpu_draw(d); else gfx_soft_draw(d);
 	if (patched) memcpy(G(d->funiforms + 2u * (uint32_t)lo), saved, 2u * (uint32_t)n);   /* the game's own values back */
 }

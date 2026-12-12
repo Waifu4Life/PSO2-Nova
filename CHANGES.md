@@ -24,6 +24,12 @@ Based on Phantasy Star Nova Recomp 0.1.0 Beta 4. Each changed source file has a 
 - **Nintendo button icons:** the game's button pictures (menus, prompts, battle palettes) could already be PlayStation or
   Xbox; a Nintendo controller now gets its own: A right, B bottom, Y left, X top, L / R / ZL / ZR, LS / RS. New F10
   Controls row **In-Game Button Icons** (Auto, PlayStation, Xbox, Nintendo). (`buttons.c`, `overlay.cpp`)
+- **English text drawn cleanly:** the game draws each piece of a message as four black outline copies and then the white
+  copy, one piece after another. The English patch cuts its text into pieces wherever they fall, splitting letters, so
+  each piece's outline landed on the white edge of the piece before it: the "g" of "Regarding" cut, the "k" of "took"
+  split. The same happens on a real Vita. Such draws now draw every outline first, then all the white, from a reordered
+  copy of their vertices (the game's own buffer is untouched). Setting `text_outline_order = 0` turns it off.
+  (`gfx_dispatch.c`)
 - **Diagnostic:** `RECOMP_FAULT_TRACE=1` logs which game code rewrites a texture the renderer holds, with its callers.
   Off by default. (`platform_win32.c`)
 - **F10 menu scales past 1080p:** it used to stop growing at 1080p's size, so on a 4K screen (with Windows' DPI override
