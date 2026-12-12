@@ -15,6 +15,9 @@ Based on Phantasy Star Nova Recomp 0.1.0 Beta 4. Each changed source file has a 
   their normal action. (`window.c`, `overlay.cpp`)
 - **Map Zoom** (M by default, no controller button until you set one): touches the map, as the Vita's touch screen
   did, to zoom it in and out. (`window.c`, `hooks.c`)
+- **Real mouse look:** the mouse now turns the field camera directly, by how far it moves, instead of pretending to
+  be the right stick (whose speed-up curve made it feel capped and slow). New hook `psn_mouse_look` on the camera's
+  turn update `fn_8188385e`. (`hooks.c`, `pack.toml`: needs a full recompile)
 - **Item slots can be held:** a slot key (or the macro) now touches the slot for as long as you hold it, instead of a
   fixed 0.1 s tap, so Techniques can be charged. (`window.c`)
 - **Removed:** the touch-screen and gyro rows and the controller's touch cursor, the fixed PS TV buttons ("Other shoulder

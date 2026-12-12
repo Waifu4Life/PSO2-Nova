@@ -145,6 +145,29 @@ static int psn_slot_pos(int slot, int *x, int *y) {
 	*x = sx[slot]; *y = sy[slot];
 	return psn_in_play();
 }
+/*
+ * Mouse look (2026-12-12): the mouse turns the field camera directly, no stick in between. The right stick reaches the
+ * camera as action 2: fn_8196b232 reads the merged right stick (fn_81af5aac / fn_81af5b58, the input manager at
+ * *0x82494078) and the camera's listener fn_81884294 keeps it at +0x1a0 / +0x1a4 (the game's invert options applied).
+ * fn_8188385e(camera, s0 = the frame's dt) turns it into a turn speed at +0x230 / +0x234 that eases toward stick x the
+ * Camera Speed setting's top speed (accelerating at +0x240 / +0x244, slowing at +0x250 / +0x254) and adds that speed to
+ * the yaw +0x180 and pitch +0x184 (radians; fn_81882bca then holds the pitch between +0x298 and +0x29c). That easing is
+ * why a mouse through the stick felt capped and late. psn_mouse_look, at fn_8188385e's entry, adds the mouse's counts
+ * since the last frame to the yaw and pitch itself (window_mouse_delta: none unless the mouse is captured, so the right
+ * stick's stand-in in window.c steps aside while this takes the motion). RECOMP_PSN_LOOK_TRACE=1 logs each second.
+ */
+void recomp_hook_psn_mouse_look(Cpu *c) {
+	const uint32_t cam = c->r[0];
+	float dx, dy;
+	if (!cam || !window_mouse_delta(&dx, &dy)) return;
+	static int tr = -1; if (tr < 0) tr = getenv("RECOMP_PSN_LOOK_TRACE") != 0;
+	const float k = window_mouse_sens() * 0.0025f;   /* radians a count at sensitivity 1 (~0.14 degrees) */
+	const float yaw = rdf(cam + 0x180) + dx * k, pitch = rdf(cam + 0x184) + dy * k * (window_mouse_invert() ? -1.0f : 1.0f);
+	wrf(cam + 0x180, yaw); wrf(cam + 0x184, pitch);
+	if (tr) { static uint64_t sec; const uint64_t s = display_frames() / 60;
+		if (s != sec) { sec = s; fprintf(stderr, "    psn look: camera %#x yaw %.3f pitch %.3f (limits %.3f..%.3f) last dx %.1f dy %.1f\n", cam, yaw, pitch, rdf(cam + 0x298), rdf(cam + 0x29c), dx, dy); } }
+}
+
 /* in play or not (psn_slot_pos's test), each second: the slot keys' trace */
 static void psn_slot_frame(void) {
 	window_slot_pos = psn_slot_pos;
