@@ -1,4 +1,4 @@
-/* Modified for PSO2-Nova on 2026-12-10 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
+/* Modified for PSO2-Nova on 2026-12-10 and 2026-12-11 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /*
  * Phantasy Star Nova (PCSG00351): its hooks, built into this game alone (runtime/build.py RECOMP_PACK_SOURCES);
  * packs/PCSG00351/pack.toml's HOOKS= / IHOOKS= place them (1.05 addresses). What every game's hooks share is
@@ -81,16 +81,11 @@ static __thread uint32_t psn_trace_id = ~0u;   /* RECOMP_PSN_ACT_TRACE: the acti
  */
 extern int window_item_cursor_offered;        /* window.c: the Controls page offers the setting and its key */
 int window_item_cursor_held(void);
-static int psn_cursor_own(void) {
-	static int v = 0; static uint64_t at = ~0ull;
-	const uint64_t f = display_frames();
-	if (f != at) { at = f; char s[8]; v = !strcmp(settings_str("item_cursor", "own", s, sizeof s), "own"); }
-	return v;
-}
 void recomp_ihook_psn_cursor_pad(Cpu *c, int reg) {
-	/* PSO2-Nova, 2026-12-10: this read now gives L and R as L1/R1 (0x400/0x800; display.c), so 0x100 here is only ever a real
-	 * L2 (other_shoulders = l2r2, or a PS TV layout) and is kept. own: the cursor's own input is added to it; l: L is. */
-	const uint32_t was = c->r[reg], now = was | ((psn_cursor_own() ? window_item_cursor_held() : (was & 0x400u) != 0) ? 0x100u : 0);
+	/* PSO2-Nova, 2026-12-11: the highlight's step (this read's 0x100, the PS TV's L2) is only ever PSO2-Nova's Item Cursor Left
+	 * and Right, from the F10 Controls page's bindings (window.c binds_apply, window_item_cursor_held); L (0x400 here) never
+	 * steps it. The item_cursor setting ("own" / "l") is gone. */
+	const uint32_t was = c->r[reg], now = (was & ~0x100u) | (window_item_cursor_held() ? 0x100u : 0);
 	static int tr = -1; if (tr < 0) tr = getenv("RECOMP_PSN_L_TRACE") != 0;
 	static uint32_t last; if (tr && (now ^ last) & 0x100) fprintf(stderr, "    psn cursor pad: L %s -> cursor %s (frame %llu)\n", was & 0x400 ? "down" : "up", now & 0x100 ? "down" : "up", (unsigned long long)display_frames());
 	last = now; c->r[reg] = now;
@@ -141,10 +136,12 @@ void recomp_hook_psn_buttons_check(Cpu *c) {
  */
 extern int (*window_slot_pos)(int slot, int *x, int *y);
 static int psn_in_play(void) { const uint64_t f = display_frames(); return f - psn_play_frame <= 4 && f - psn_menu_frame > 4; }
+/* slot 10 is the map (the F10 Controls page's Map Zoom, 2026-12-12): Nova zooms it in and out when it is touched. Its
+ * place: the HUD's top right (880, 75 at 960x544; works, tested 12-12). */
 static int psn_slot_pos(int slot, int *x, int *y) {
-	static const short sx[10] = {1858, 1858, 1858, 1858, 1858, 1196, 1306, 1416, 1526, 1636};
-	static const short sy[10] = {380, 490, 600, 714, 824, 1024, 1024, 1024, 1024, 1024};
-	if (slot < 0 || slot > 9) return 0;
+	static const short sx[11] = {1858, 1858, 1858, 1858, 1858, 1196, 1306, 1416, 1526, 1636, 1760};
+	static const short sy[11] = {380, 490, 600, 714, 824, 1024, 1024, 1024, 1024, 1024, 150};
+	if (slot < 0 || slot > 10) return 0;
 	*x = sx[slot]; *y = sy[slot];
 	return psn_in_play();
 }

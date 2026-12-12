@@ -2,6 +2,26 @@
 
 Based on Phantasy Star Nova Recomp 0.1.0 Beta 4. Each changed source file has a notice at its top.
 
+## Version 2 (2026-12-11, in testing)
+
+- **New F10 Controls page:** Mouse Look, Mouse Sensitivity, Mouse Wheel for D-Pad Up & Down, Confirm Button (bottom or
+  right face button), Controller Button Names (PlayStation, Xbox or Nintendo), then one table where every PS Vita control
+  and every PSO2-Nova action has a keyboard-or-mouse input and a controller input, each changeable or clearable.
+  (`overlay.cpp`, `window.c`)
+- **PSO2-Nova actions:** TPS View, Item Cursor Left and Item Cursor Activation, built from the game's own PS TV inputs
+  (R3, L2, R2) but placed wherever you like. (`window.c`, `hooks.c`, `overlay.cpp`)
+- **Item Slot Macro Button** (controller only, L3 by default): hold it and press R (1), Cross (2), Circle (3),
+  Triangle (4), Square (5), D-pad Left / Up / Right / Down (6–9) or L (0) to use that item slot, as the number keys do. While it is held, those buttons don't do
+  their normal action. (`window.c`, `overlay.cpp`)
+- **Map Zoom** (M by default, no controller button until you set one): touches the map, as the Vita's touch screen
+  did, to zoom it in and out. (`window.c`, `hooks.c`)
+- **Item slots can be held:** a slot key (or the macro) now touches the slot for as long as you hold it, instead of a
+  fixed 0.1 s tap, so Techniques can be charged. (`window.c`)
+- **Removed:** the touch-screen and gyro rows and the controller's touch cursor, the fixed PS TV buttons ("Other shoulder
+  pair"), "L and R buttons", "Item cursor", "Play with" (input now follows the device you use), "Mouse aim" and F8, the
+  reference tables, and the first-run touch tutorial. Alt + mouse click and a DualShock/DualSense touchpad still touch the
+  screen. (`overlay.cpp`, `window.c`)
+
 ## Version 1 (2026-12-10)
 
 - **Freeze after the prologue:** the game's texture memory is 160 MB instead of 96 MB, so the loading screen after the

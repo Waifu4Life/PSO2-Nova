@@ -1,4 +1,4 @@
-/* Modified for PSO2-Nova on 2026-12-10 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
+/* Modified for PSO2-Nova on 2026-12-10 and 2026-12-11 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /*
  * The in-game overlay: the one C++ translation unit in this project, so Dear ImGui
  * (third_party/imgui/) stays out of every other file. overlay.h is the plain-C contract the rest of
@@ -267,14 +267,35 @@ int overlay_quit_confirm(void) {   /* (window.c, on a request to close the windo
 static const char *quit_label(void) { return std::getenv("ATIV_LAUNCHER") ? "Back to the library" : "Quit game"; }
 int overlay_wants_capture(void) { return g_want_capture.exchange(false); }
 
-extern "C" { int window_kb_count(void); const char *window_kb_label(int i); const char *window_kb_key_name(int i);
-             void window_kb_bind(int i, SDL_Keycode k); void window_kb_reset(void); int window_kbm_active(void);
-             extern int window_item_cursor_offered; }   /* (window.c: the game offers an item cursor of its own: the Controls page's row) */
-static int g_rebind = -1;   /* the Controls page's Rebind: the next key pressed goes to this action */
+/* PSO2-Nova (2026-12-11): the Controls page's bindings table (window.c's binds: every action, one keyboard-or-mouse input and
+ * one controller input each). Change arms a catch: the next key or mouse button (one not on the menu's own buttons), or the
+ * next controller button or axis pushed most of its way, becomes that input. The catch lapses when the page isn't drawn. */
+extern "C" { int window_bind_count(void); int window_bind_vita_count(void); const char *window_bind_label(int i);
+             const char *window_bind_key_name(int i); const char *window_bind_pad_name(int i); int window_bind_names(void);
+             void window_bind_key(int i, int type, int code); void window_bind_pad(int i, int src); void window_binds_reset(void);
+             int window_pad_src_button(int b); int window_pad_src_axis(int axis, int value); int window_kbm_active(void);
+             extern int window_item_cursor_offered; extern int (*window_slot_pos)(int slot, int *x, int *y); }
+static int g_rebind_kb = -1, g_rebind_pad = -1, g_rebind_frame;   /* the action whose input is being caught, and the frame the page last drew */
+/* While a controller input is caught, and a moment after, the controller drives nothing in the menu: ImGui's backend reads the
+ * pad's state itself (not these events), so LB / RB would switch sections and the press would act on the page */
+static double g_pad_quiet_until;
+static bool pad_catching(void) { return g_rebind_pad >= 0 || ImGui::GetTime() < g_pad_quiet_until; }
 void overlay_process_event(const SDL_Event *event) {
 	if (!g_ctx || !g_has_window) return;
-	if (g_rebind >= 0 && event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) { window_kb_bind(g_rebind, event->key.key); g_rebind = -1; return; }   /* (Escape and F10 close the menu first: window.c) */
 	ImGui::SetCurrentContext(g_ctx);
+	if ((g_rebind_kb >= 0 || g_rebind_pad >= 0) && ImGui::GetFrameCount() - g_rebind_frame > 2) g_rebind_kb = g_rebind_pad = -1;   /* (the page went away) */
+	if (g_rebind_kb >= 0) {   /* (Escape and F10 close the menu first: window.c) */
+		if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) { window_bind_key(g_rebind_kb, 1, (int)event->key.key); g_rebind_kb = -1; return; }
+		if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.which != SDL_TOUCH_MOUSEID && !GImGui->HoveredIdPreviousFrame && event->button.button >= 1 && event->button.button <= 5) {
+			window_bind_key(g_rebind_kb, 2, event->button.button); g_rebind_kb = -1; return;
+		}
+	}
+	if (g_rebind_pad >= 0) {
+		int s = 0;
+		if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) s = window_pad_src_button(event->gbutton.button);
+		if (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) s = window_pad_src_axis(event->gaxis.axis, event->gaxis.value);
+		if (s) { window_bind_pad(g_rebind_pad, s); g_rebind_pad = -1; g_pad_quiet_until = ImGui::GetTime() + 0.5; return; }
+	}
 	ImGui_ImplSDL3_ProcessEvent(event);
 }
 
@@ -346,10 +367,8 @@ static const char *const g_shortcuts[][3] = {
 	{"This menu (pauses the game)", "F10 (Esc closes it)", "Guide, or Back + Start together"},
 	{"On-screen stats: off, FPS, full", "F1", "\u2014"},
 	{"Resolution: 1\u00d7 to 6\u00d7", "F2", "\u2014"},
-	{"The rear camera's lamp", "F7", "\u2014"},
 	{"Capture a frame (to captures/)", "F12", "\u2014"},
 	{"Mark the log (for a bug report: \"that just happened\")", "F5", "\u2014"},
-	{"Recentre the gyro", "\u2014", "R3"},
 };
 static void volume_slider(void) {   /* (the bar's Game menu) */
 	prefs_load();
@@ -600,102 +619,85 @@ static void reference_table(const char *id, int (*count)(void), void (*row)(int,
 }
 static int shortcuts_count(void) { return (int)(sizeof g_shortcuts / sizeof g_shortcuts[0]); }
 static void shortcuts_row(int i, const char **a, const char **k, const char **p) { *a = g_shortcuts[i][0]; *k = g_shortcuts[i][1]; *p = g_shortcuts[i][2]; }
+/* PSO2-Nova's Controls page (2026-12-11, the design in "PSO2-Nova Controller.odt"): the mouse, the Confirm button, the
+ * controller's button names, then one table -- every action with its keyboard-or-mouse input and its controller input, each
+ * changeable (window.c binds_apply). No touch screen or gyro rows: the touch screen's actions come back later as a
+ * button macro. */
+static void bind_cell(int i, bool pad) {
+	const char *name = pad ? window_bind_pad_name(i) : window_bind_key_name(i);
+	const bool catching = pad ? g_rebind_pad == i : g_rebind_kb == i;
+	char label[96];
+	if (catching) std::snprintf(label, sizeof label, "%s##%c%d", pad ? "Press a button..." : "Press a key or click...", pad ? 'p' : 'k', i);
+	else std::snprintf(label, sizeof label, "%s##%c%d", name && *name ? name : "<Undefined>", pad ? 'p' : 'k', i);
+	if (catching) ImGui::PushStyleColor(ImGuiCol_Text, ui::accent);
+	else if (!(name && *name)) ImGui::PushStyleColor(ImGuiCol_Text, ui::muted);
+	else ImGui::PushStyleColor(ImGuiCol_Text, ui::text);
+	if (ImGui::Button(label, ImVec2(-ImGui::GetFontSize() * 2.2f, 0))) {   /* change (pressed again while catching: stop) */
+		if (catching) { if (pad) g_rebind_pad = -1; else g_rebind_kb = -1; }
+		else { g_rebind_kb = pad ? -1 : i; g_rebind_pad = pad ? i : -1; }
+	}
+	ImGui::PopStyleColor();
+	ImGui::SameLine(0, ImGui::GetFontSize() * 0.2f);
+	char x[16]; std::snprintf(x, sizeof x, "x##c%c%d", pad ? 'p' : 'k', i);
+	if (ImGui::Button(x, ImVec2(ImGui::GetFontSize() * 1.8f, 0))) { if (pad) { window_bind_pad(i, 0); g_rebind_pad = -1; } else { window_bind_key(i, 0, 0); g_rebind_kb = -1; } }
+}
 static void page_controls(void) {
 	prefs_load();
-	section_label("Input");
+	g_rebind_frame = ImGui::GetFrameCount();
+	section_label("Mouse and buttons");
 	if (ui::rows_begin("input")) {
-		ui::row("Play with", window_kbm_active() ? "Keyboard and mouse in use. Hold Alt (Option) to free the cursor -- it is then the touch screen."
-		                                          : "Controller in use. Automatic follows the last device you touch.");
-		{	static const char *const ids[3] = {"auto", "pad", "kbm"}, *const names[3] = {"Automatic##in", "Controller##in", "Keyboard & mouse##in"};
-			char cur[8]; settings_str("input_mode", "auto", cur, sizeof cur);
-			int v = 0; for (int i = 0; i < 3; i++) if (!strcmp(cur, ids[i])) v = i;
-			if (ui::segmented(names, 3, &v)) { settings_set_str("input_mode", ids[v]); settings_save(); }
-		}
-		ui::row("Mouse look", "The mouse turns the camera and aims; left button R, right button L.");
+		ui::row("Mouse Look", "The mouse turns the camera (keyboard and mouse in use). Hold Alt to free the cursor.");
 		{ bool look = settings_int("mouse_look", 1) != 0; if (ui::toggle("ml", &look)) { settings_set_int("mouse_look", look ? 1 : 0); settings_save(); } }
-		ui::row("Mouse aim", "Direct: the game turns exactly as far as the mouse moves (games with direct aim; the others use Stick by themselves). Stick: the mouse moves the right stick. F8 switches.");
-		{ static const char *const names[2] = {"Direct##ma", "Stick##ma"}; int v = window_raw_look() ? 0 : 1; if (ui::segmented(names, 2, &v)) window_set_raw_look(v == 0); }
-		ui::row("Mouse sensitivity");
+		ui::row("Mouse Sensitivity");
 		{ static float sens = -1; if (sens < 0) sens = (float)settings_float("mouse_sens", 1.0); ImGui::SetNextItemWidth(-FLT_MIN);
 		  if (ImGui::SliderFloat("##ms", &sens, 0.1f, 5.0f, "%.2f×", ImGuiSliderFlags_Logarithmic)) { settings_set_float("mouse_sens", sens); settings_save(); } }
-		ui::row("Invert vertical look");
-		{ bool inv = settings_int("mouse_invert", 0) != 0; if (ui::toggle("mi", &inv)) { settings_set_int("mouse_invert", inv ? 1 : 0); settings_save(); } }
-		ui::row("L and R buttons", "The shoulder pair that is the game's L and R (aim and fire in a shooter). The other pair holds the touch cursor, or is L2 and R2 in a PS TV layout.");
-		{ static const char *const names[2] = {"Triggers (L2 / R2)##sb", "Bumpers (L1 / R1)##sb"}; char cur[16]; int v = !strcmp(settings_str("shoulder_buttons", "triggers", cur, sizeof cur), "bumpers");
-		  if (ui::segmented(names, 2, &v)) { settings_set_str("shoulder_buttons", v ? "bumpers" : "triggers"); settings_save(); } }
-		if (display_pad2_read() && !display_pstv_active()) {   /* (display.c: the game reads a PS TV's L2/R2/L3/R3 on port 0 too -- Phantasy Star Nova's Subpalette buttons) */
-			ui::row("Other shoulder pair", "Touch cursor: the pair that isn't L and R holds the touch cursor, as on a handheld. PS TV buttons: it is L2 and R2 and the stick clicks are L3 and R3, the buttons this game gives a PS TV (Phantasy Star Nova: R2 cycles the Subpalette, L2 uses its item); the mouse and the item slot keys still touch. Applies when the menu closes.");
-			static const char *const names[2] = {"Touch cursor##os", "PS TV buttons##os"}; char cur[8];
-			int v = !strcmp(settings_str("other_shoulders", "touch", cur, sizeof cur), "l2r2");
-			if (ui::segmented(names, 2, &v)) { settings_set_str("other_shoulders", v ? "l2r2" : "touch");   /* (a game key: settings.c keeps it in the game's own file) */ settings_save(); }
-		}
-		if (game_option("confirm_button")) {   /* (a Japanese game's menus confirm with Circle: the hooks trade its confirm and back actions) */
-			ui::row("Confirm button", "The button that confirms in the game's menus and prompts, and in this menu; the other goes back. Gameplay keeps the buttons the game's own Button Settings give it.");
-			static const char *const ids[2] = {"circle", "cross"}, *const names[2] = {"Circle / B (the game's own)##cb", "Cross / A##cb"};
+		ui::row("Mouse Wheel for D-Pad Up & Down", "Each notch of the wheel is a press of the D-pad's up or down.");
+		{ static const char *const names[2] = {"Yes##wd", "No##wd"}; int v = settings_int("wheel_dpad", 1) ? 0 : 1;
+		  if (ui::segmented(names, 2, &v)) { settings_set_int("wheel_dpad", v == 0); settings_save(); } }
+		if (game_option("confirm_button")) {   /* (Nova's menus confirm with Circle: the hooks trade its confirm and back actions) */
+			ui::row("Confirm Button", "The button that confirms in the game's menus and prompts, and in this menu; the other goes back. Gameplay keeps the buttons the game's own Button Settings give it.");
+			static const char *const ids[2] = {"cross", "circle"}, *const names[2] = {"Bottom Face Button##cb", "Right Face Button (the game's own)##cb"};
 			char cur[16]; settings_str("confirm_button", "circle", cur, sizeof cur);
-			int v = !strcmp(cur, "cross");
+			int v = std::strcmp(cur, "cross") ? 1 : 0;
 			if (ui::segmented(names, 2, &v)) { settings_set_str("confirm_button", ids[v]); settings_save(); }
 		}
-		if (game_option("button_icons")) {
-			ui::row("Button pictures", "The buttons the game shows. Automatic: Xbox letters with an Xbox controller, PlayStation shapes otherwise.");
-			static const char *const ids[3] = {"auto", "ps", "xbox"}, *const names[3] = {"Automatic##bi", "PlayStation##bi", "Xbox##bi"};
-			char cur[8]; settings_str("button_icons", "auto", cur, sizeof cur);
-			int v = 0; for (int i = 0; i < 3; i++) if (!strcmp(cur, ids[i])) v = i;
-			if (ui::segmented(names, 3, &v)) { settings_set_str("button_icons", ids[v]); settings_save(); }
-		}
-		if (window_item_cursor_offered) {   /* (Phantasy Star Nova: its L also steps a cursor down the item palette; packs/PCSG00351/hooks.c) */
-			ui::row("Item cursor", "Own button (the default): L only locks on, and the mouse wheel, the Item cursor key or a controller's left stick click moves the cursor on the item palette. With L: L does both, as the game has it.");
-			static const char *const ids[2] = {"l", "own"}, *const names[2] = {"With L (the game's own)##ic", "Own button##ic"};
-			char cur[8]; settings_str("item_cursor", "own", cur, sizeof cur);
-			int v = !strcmp(cur, "own");
-			if (ui::segmented(names, 2, &v)) { settings_set_str("item_cursor", ids[v]); settings_save(); }
-		}
-		ui::row("Touch cursor speed", "Hold the shoulder pair that isn't L and R, and move a stick: the cursor is a finger on the touch screen (Cross, L or R presses). Move both sticks for two fingers.");
-		ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::SliderFloat("##tcs", &P.tcs, 0.25f, 3.0f, "%.2f×")) set_tcs(P.tcs);
-		ui::rows_end();
-	}
-	section_label("Motion");
-	if (ui::rows_begin("motion")) {
-		ui::row("Gyro", window_gyro_present() ? "This controller has one: it stands in for the Vita's motion sensor." : "This controller has no gyro. Tilt sections use the keys or the left stick.");
-		{ bool on = P.gyro != 0; if (ui::toggle("gy", &on)) set_gyro(on); }
-		ui::row("A level controller is a Vita held", "Upright, as in your hands, or flat on a table.");
-		{ static const char *const names[2] = {"Upright##gp", "Flat##gp"}; int v = P.gyro_flat ? 1 : 0; if (ui::segmented(names, 2, &v)) set_gyro_pose(v); }
-		ui::row("Gyro sensitivity");
-		ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::SliderFloat("##gs", &P.gyro_sens, 0.25f, 3.0f, "%.2f×")) set_gyro_sens(P.gyro_sens);
-		ui::row("Recentre", "Makes the way the controller points now the centre. R3 does the same.");
-		if (ImGui::Button("Recentre the gyro")) motion_recenter();
-		ui::row("Rear camera", "What the Vita's camera sees -- Uncharted's parchment puzzles want a light. F7 switches the lamp.");
-		{	static const char *const ids[3] = {"light", "webcam", "dark"}, *const names[3] = {"A lamp##cam", "This computer's camera##cam", "Darkness##cam"};
-			char cur[16]; settings_str("camera", "light", cur, sizeof cur);
-			int v = 0; for (int i = 0; i < 3; i++) if (!strcmp(cur, ids[i])) v = i;
-			if (ui::segmented(names, 3, &v)) { settings_set_str("camera", ids[v]); settings_save(); }
-			if (v == 0) {   /* Keep the lamp controls inside the settings column. */
-				bool lit = camera_light() != 0;
-				ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Lamp"); ImGui::SameLine();
-				if (ui::toggle("lamp", &lit)) camera_light_set(lit ? 1 : 0);
-			}
+		ui::row("Controller Button Names", "The names this table gives the controller's buttons.");
+		{	static const char *const ids[3] = {"ps", "xbox", "nintendo"}, *const names[3] = {"PlayStation##bn", "Xbox##bn", "Nintendo##bn"};
+			int v = window_bind_names();
+			if (ui::segmented(names, 3, &v)) { settings_set_str("button_names", ids[v]); settings_save(); }
 		}
 		ui::rows_end();
 	}
-	section_label("Keys");
-	if (ImGui::BeginTable("kbbinds", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-		ImGui::TableSetupColumn("Action"); ImGui::TableSetupColumn("Key"); ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+	const int n = window_bind_count(), nv = window_bind_vita_count();
+	for (int part = 0; part < 2; part++) {
+		section_label(part ? "PSO2-Nova actions" : "PS Vita controls");
+		if (!ImGui::BeginTable(part ? "binds2" : "binds1", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) continue;
+		ImGui::TableSetupColumn(part ? "Action" : "PS Vita"); ImGui::TableSetupColumn("Keyboard + Mouse"); ImGui::TableSetupColumn("Controller");
 		ImGui::PushStyleColor(ImGuiCol_Text, ui::muted); ImGui::TableHeadersRow(); ImGui::PopStyleColor();
-		for (int i = 0, n = window_kb_count(); i < n; i++) {
+		for (int i = part ? nv : 0; i < (part ? n - 1 : nv); i++) {   /* (the last, the macro button, goes under the slot keys) */
 			ImGui::TableNextRow();
-			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(window_kb_label(i));
-			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding();
-			const char *k = window_kb_key_name(i);
-			if (g_rebind == i) ImGui::TextColored(ui::accent, "Press a key…"); else ui::chip(k && *k ? k : "none", ui::text);
-			ImGui::TableNextColumn(); ImGui::PushID(i); if (ImGui::Button("Change")) g_rebind = i; ImGui::PopID();
+			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(window_bind_label(i));
+			ImGui::TableNextColumn(); bind_cell(i, false);
+			ImGui::TableNextColumn(); bind_cell(i, true);
+		}
+		if (part && window_slot_pos) {   /* (fixed: the touch screen's slots) */
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Item slots 1–10 (Cannot Change)");
+			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("1–0 keys");
+			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("--");
+		}
+		if (part) {   /* the Item Slot Macro Button (window.c A_MACRO): the controller only */
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(window_bind_label(n - 1));
+			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("--");
+			ImGui::TableNextColumn(); bind_cell(n - 1, true);
 		}
 		ImGui::EndTable();
+		if (part) ui::muted_wrapped("Macro + D-pad Left (6), D-pad Up (7), D-pad Right (8), D-pad Down (9), □ (5), △ (4), ○ (3), × (2), L (0), R (1).");
 	}
-	if (ImGui::Button("Reset keys to the defaults")) { window_kb_reset(); g_rebind = -1; }
-	section_label("The game's controls");
-	reference_table("controls", window_controls_count, window_controls_row);
-	section_label("Shortcuts");
-	reference_table("shortcuts", shortcuts_count, shortcuts_row);
+	ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.3f));
+	if (ImGui::Button("Reset controls to the defaults")) { window_binds_reset(); g_rebind_kb = g_rebind_pad = -1; }
+	ui::muted_wrapped("One input can do several things: by default the D-pad's left is also the item cursor's. While the Item Slot Macro Button is held, the buttons in its list tap the item slots instead of doing what they normally do. Sub-Palette switching is in the game's own Control Settings.");
 }
 static void page_help(void) {
 	section_label("Shortcuts");
@@ -933,8 +935,9 @@ static void build_ui(void) {
 	static bool focus_page;
 	if (!ImGui::IsAnyItemActive()) {
 		const bool ctrl = io.KeyCtrl, shift = io.KeyShift; int step = 0;
-		if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || (ctrl && shift && ImGui::IsKeyPressed(ImGuiKey_Tab, false))) step = -1;
-		if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || (ctrl && !shift && ImGui::IsKeyPressed(ImGuiKey_Tab, false))) step = 1;
+		const bool pad_ok = !pad_catching();   /* (PSO2-Nova: not while the Controls page catches a controller input) */
+		if ((pad_ok && ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) || (ctrl && shift && ImGui::IsKeyPressed(ImGuiKey_Tab, false))) step = -1;
+		if ((pad_ok && ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) || (ctrl && !shift && ImGui::IsKeyPressed(ImGuiKey_Tab, false))) step = 1;
 		if (step && g_bk_ask < 0) { int k = 0; while (k < TAB_N - 1 && order[k] != g_section) k++; g_section = order[(k + step + TAB_N) % TAB_N]; focus_page = true; }   /* (not under the Saves page's confirmation: it would stay in ImGui's popup stack) */
 	}
 	/* The same section order fits a rail or a two-row bar. */
@@ -1071,24 +1074,10 @@ static void menu_view(void) {
 	}
 }
 static void menu_controls(void) {
-	prefs_load();
-	ImGui::TextDisabled("Touch cursor speed (hold L1/R1, either stick)");
-	ImGui::SetNextItemWidth(170);
-	if (ImGui::SliderFloat("##tcs", &P.tcs, 0.25f, 3.0f, "%.2fx")) set_tcs(P.tcs);
+	bool look = settings_int("mouse_look", 1) != 0;   /* (PSO2-Nova: no touch cursor or gyro here) */
+	if (ImGui::MenuItem("Mouse Look", nullptr, &look)) { settings_set_int("mouse_look", look ? 1 : 0); settings_save(); }
 	ImGui::Separator();
-	bool gy = P.gyro != 0;
-	if (ImGui::MenuItem("Gyro as the Vita's motion sensor", nullptr, &gy)) set_gyro(gy);
-	if (ImGui::BeginMenu("A level pad is a Vita held")) {
-		if (ImGui::MenuItem("upright", nullptr, !P.gyro_flat)) set_gyro_pose(0);
-		if (ImGui::MenuItem("flat", nullptr, P.gyro_flat != 0)) set_gyro_pose(1);
-		ImGui::EndMenu();
-	}
-	ImGui::TextDisabled("Gyro sensitivity");
-	ImGui::SetNextItemWidth(170);
-	if (ImGui::SliderFloat("##gs", &P.gyro_sens, 0.25f, 3.0f, "%.2fx")) set_gyro_sens(P.gyro_sens);
-	if (ImGui::MenuItem("Recentre the gyro", "R3")) motion_recenter();
-	ImGui::Separator();
-	if (ImGui::MenuItem("Controls reference…")) open_page(TAB_CONTROLS);   /* (the full menu: pauses) */
+	if (ImGui::MenuItem("Controls…")) open_page(TAB_CONTROLS);   /* (the full menu: pauses) */
 }
 static void menu_help(void) {
 	if (ImGui::MenuItem("Shortcuts…")) open_page(TAB_HELP);
@@ -1728,9 +1717,8 @@ static void build_closed(void) {
 	if (g_has_window) {
 		if (!g_toast_checked) {   /* the hint, once per game, on this overlay's first windowed frame */
 			g_toast_checked = true;
-			if (!settings_has("touch_intro_shown")) {   /* the player's first game: the touch card first (it says where the menu is too) */
-				g_intro = true; settings_set_int("menu_hint_shown", 1); settings_save(); g_paused = true; apply_pause();
-			} else if (!settings_has("menu_hint_shown")) { g_toast_until = t + TOAST_S; overlay_toast_titled("Menu", "Move the mouse to the top, or press [F10] or the PS button", TOAST_S); settings_set_int("menu_hint_shown", 1); settings_save(); }
+			/* (PSO2-Nova: no touch card -- it taught the controller's touch cursor, which is gone; the menu hint only) */
+			if (!settings_has("menu_hint_shown")) { g_toast_until = t + TOAST_S; overlay_toast_titled("Menu", "Move the mouse to the top, or press [F10] or the PS button", TOAST_S); settings_set_int("menu_hint_shown", 1); settings_save(); }
 		}
 		const ImVec2 m = io.MousePos;
 		const bool inside = ImGui::IsMousePosValid(&m) && m.x >= 0 && m.x < w && m.y >= 0 && m.y < hgt;   /* (focused but outside the window, e.g. on the title bar: the backend reports a position there too) */
@@ -1794,7 +1782,7 @@ static void render_frame(SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, uint
 	/* Save and name dialogs read the backend's key state directly.
 	 * ImGui's automatic widget navigation belongs to the full menu. */
 	io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad);
-	if (g_open) io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+	if (g_open) io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | (pad_catching() ? 0 : ImGuiConfigFlags_NavEnableGamepad);
 	io.ConfigNavSwapGamepadButtons = pad_circle_confirms();   /* (this menu confirms with the game's button) */
 	ImGui_ImplSDLGPU3_NewFrame();
 	if (have_window) {

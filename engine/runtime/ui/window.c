@@ -1,4 +1,4 @@
-/* Modified for PSO2-Nova on 2026-12-10 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
+/* Modified for PSO2-Nova on 2026-12-10 and 2026-12-11 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /*
  * The host window (SDL3): shows presented frames and turns keyboard and gamepad input into the
  * Vita's controller state. SDL wants the process's main thread, so in windowed mode the game runs
@@ -95,9 +95,8 @@ static int shoulders_swapped;
 /* "other_shoulders" (the game's own): "touch", the default, the other pair holds the touch cursor; "l2r2": it is a pad's L2
  * and R2 and the stick clicks L3 and R3, for a game that reads them beside the handheld's buttons (display.c's "2" reads of
  * port 0: Phantasy Star Nova's PS TV buttons, the Subpalette on R2 and L2). Read with the bindings (kb_reload). */
-static int other_l2r2;
 extern int display_pstv_active(void); extern int display_pad2_read(void);
-static int pad_l2r2(void) { return display_pstv_active() || (other_l2r2 && display_pad2_read()); }
+static int pad_l2r2(void) { return display_pstv_active(); }   /* (PSO2-Nova: the PS TV buttons are actions now, binds_apply; other_shoulders is gone) */
 static volatile int pad_gyro;              /* the pad has a gyroscope and accelerometer streaming (motion.c) */
 void motion_feed_accel(const float s[3], uint64_t t_ns); void motion_feed_gyro(const float s[3], uint64_t t_ns);
 void motion_recenter(void); void motion_pause(void); void motion_lost(void); void motion_feed_virtual(float angle, uint64_t t_ns); int motion_use_virtual(int on, float *roll);
@@ -136,82 +135,290 @@ static float tilt;                         /* radians, positive = the right side
 /* the game is in a tilt section this frame (a hook on the section's per-frame update, hooks.c): the section lasts
  * while these keep coming and lapses 0.25 s after the last (a paused game stops them too) */
 void window_tilt_tick(int kind) { tilt_kind = kind; __atomic_store_n(&tilt_tick_ns, SDL_GetTicksNS(), __ATOMIC_RELAXED); }
-enum { KB_MOVE_UP, KB_MOVE_DOWN, KB_MOVE_LEFT, KB_MOVE_RIGHT };   /* the first four bindings: the left stick */
-typedef struct { const char *key, *label, *def; uint32_t bit; SDL_Keycode kc; int held; } KbBind;
-static KbBind kb_binds[] = {
-	{"bind_move_up", "Move forward (left stick)", "W", 0}, {"bind_move_down", "Move back", "S", 0},
-	{"bind_move_left", "Move left", "A", 0}, {"bind_move_right", "Move right", "D", 0},
-	{"bind_cross", "Cross", "Space", CROSS}, {"bind_circle", "Circle", "C", CIRCLE},
-	{"bind_square", "Square", "F", SQUARE}, {"bind_triangle", "Triangle", "E", TRIANGLE},
-	{"bind_l", "L (also the right mouse button)", "Q", LTRIG}, {"bind_r", "R (also the left mouse button)", "R", RTRIG},
-	{"bind_start", "Start", "Return", START}, {"bind_select", "Select", "Tab", SELECT},
-	{"bind_up", "D-pad up", "Up", UP}, {"bind_down", "D-pad down", "Down", DOWN},
-	{"bind_left", "D-pad left", "Left", LEFT}, {"bind_right", "D-pad right", "Right", RIGHT},
-	/* a game's item cursor, when it has its own button (window_item_cursor_held; the mouse wheel does the same) */
-	{"bind_item_cursor", "Item cursor (when it has its own button)", "G", 0},
-	/* the item slots of a game that places them (window_slot_pos): a key taps its slot on the touch screen */
-	{"bind_slot1", "Item slot 1", "1", 0}, {"bind_slot2", "Item slot 2", "2", 0}, {"bind_slot3", "Item slot 3", "3", 0},
-	{"bind_slot4", "Item slot 4", "4", 0}, {"bind_slot5", "Item slot 5", "5", 0}, {"bind_slot6", "Item slot 6", "6", 0},
-	{"bind_slot7", "Item slot 7", "7", 0}, {"bind_slot8", "Item slot 8", "8", 0}, {"bind_slot9", "Item slot 9", "9", 0},
-	{"bind_slot10", "Item slot 10", "0", 0},
+/* ---- PSO2-Nova's bindings (2026-12-11, the F10 Controls page's table: pso2_controls.inc). Every action -- each of the
+ * Vita's buttons and stick directions, and PSO2-Nova's own ones -- has one keyboard-or-mouse input and one controller
+ * input, each changeable, none fixed to a place. They replace upstream's keyboard-only bindings, its fixed controller
+ * buttons, the shoulder-pair options and the controller's touch cursor. The state is polled once a window loop
+ * (binds_apply), so one input may serve several actions (the D-pad's left is both the Vita's D-pad left and Item Cursor
+ * Left by default) and `buttons` is wholly rebuilt each loop. Settings: "kb_<id>" (an SDL key name, mouse1..mouse5 or
+ * none) and "pad_<id>" (a pad_src_ids token or none); missing: the default.
+ * PSO2-Nova's actions, from the game's own PS TV inputs (fn_815920de reads L2, R2, L3, R3 into a mask of its own):
+ *   TPS View: the PS TV's R3, held while its input is.
+ *   Item Cursor Left: one step of the item highlight, which only moves left (the PS TV's L2, given through psn_cursor_pad:
+ *   window_item_cursor_held). (An Item Cursor Right, nine of these steps round the 10 slots, was too slow: removed 12-12.)
+ *   Item Cursor Activation: the PS TV's R2, held while its input is: uses the highlighted item (tested 12-11).
+ *   (A Re-center Camera action was tried and removed, 12-12: Nova re-centres only through the player's own Toggle Lock-On.) */
+enum { A_LU, A_LD, A_LL, A_LR, A_RU, A_RD, A_RL, A_RR, A_CROSS, A_CIRCLE, A_SQUARE, A_TRIANGLE, A_L, A_R, A_START, A_SELECT,
+       A_DU, A_DD, A_DL, A_DR, A_VITA_N, A_TPS = A_VITA_N, A_ICL, A_ICUSE, A_MAP, A_MACRO, A_N };
+/* Map Zoom (12-12): a touch on the map, held while its input is (window_slot_pos's slot 10: the game says where). */
+enum { SLOT_MAP = 10 };
+/* Item Slot Macro Button (12-12, the controller only, last in acts: the Controls page shows it under the slot keys' row):
+ * held, the Vita buttons below tap item slots 1-0 instead of doing what they do (binds_apply). */
+/* (slot 1..0's button; the user's layout, 12-12: R 1, Cross 2, Circle 3, Triangle 4, Square 5, D-pad Left 6, Up 7, Right 8,
+ * Down 9, L 0) */
+static const int macro_slot_act[10] = {A_R, A_CROSS, A_CIRCLE, A_TRIANGLE, A_SQUARE, A_DL, A_DU, A_DR, A_DD, A_L};
+enum { P_NONE, P_SOUTH, P_EAST, P_WEST, P_NORTH, P_BACK, P_START, P_LSTICK, P_RSTICK, P_LB, P_RB, P_LT, P_RT, P_DUP, P_DDOWN,
+       P_DLEFT, P_DRIGHT, P_MISC, P_PADDLE1, P_PADDLE2, P_PADDLE3, P_PADDLE4, P_TOUCHPAD,
+       P_LS_UP, P_LS_DOWN, P_LS_LEFT, P_LS_RIGHT, P_RS_UP, P_RS_DOWN, P_RS_LEFT, P_RS_RIGHT, P_N };
+static const char *const pad_src_ids[P_N] = {"none", "south", "east", "west", "north", "back", "start", "lstick", "rstick",
+	"lb", "rb", "lt", "rt", "dup", "ddown", "dleft", "dright", "misc", "paddle1", "paddle2", "paddle3", "paddle4", "touchpad",
+	"ls_up", "ls_down", "ls_left", "ls_right", "rs_up", "rs_down", "rs_left", "rs_right"};
+/* the names each family gives them (settings "button_names": ps | xbox | nintendo) */
+static const char *const pad_src_names[3][P_N] = {
+	{"--", "Cross", "Circle", "Square", "Triangle", "Create / Share", "Options", "L3", "R3", "L1", "R1", "L2", "R2",
+	 "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Mute", "Paddle 1", "Paddle 2", "Paddle 3", "Paddle 4", "Touchpad Click",
+	 "Left Stick Up", "Left Stick Down", "Left Stick Left", "Left Stick Right", "Right Stick Up", "Right Stick Down", "Right Stick Left", "Right Stick Right"},
+	{"--", "A", "B", "X", "Y", "View", "Menu", "Left Stick Click", "Right Stick Click", "LB", "RB", "LT", "RT",
+	 "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Share", "Paddle P1", "Paddle P2", "Paddle P3", "Paddle P4", "Touchpad",
+	 "Left Stick Up", "Left Stick Down", "Left Stick Left", "Left Stick Right", "Right Stick Up", "Right Stick Down", "Right Stick Left", "Right Stick Right"},
+	{"--", "B", "A", "Y", "X", "- (Minus)", "+ (Plus)", "Left Stick Click", "Right Stick Click", "L", "R", "ZL", "ZR",
+	 "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Capture", "Grip 1", "Grip 2", "Grip 3", "Grip 4", "Touchpad",
+	 "Left Stick Up", "Left Stick Down", "Left Stick Left", "Left Stick Right", "Right Stick Up", "Right Stick Down", "Right Stick Left", "Right Stick Right"},
 };
-enum { KB_SLOTS = 10 };   /* (the slot keys last, the item cursor's key just before them: KB_ITEM_CURSOR) */
+typedef struct { const char *id, *label, *kdef, *pdef; uint32_t bit; } Act;
+static const Act acts[A_N] = {
+	{"lu", "Left Analog Up", "W", "ls_up", 0}, {"ld", "Left Analog Down", "S", "ls_down", 0},
+	{"ll", "Left Analog Left", "A", "ls_left", 0}, {"lr", "Left Analog Right", "D", "ls_right", 0},
+	{"ru", "Right Analog Up", "none", "rs_up", 0}, {"rd", "Right Analog Down", "none", "rs_down", 0},
+	{"rl", "Right Analog Left", "none", "rs_left", 0}, {"rr", "Right Analog Right", "none", "rs_right", 0},
+	{"cross", "Cross button", "Space", "south", CROSS}, {"circle", "Circle button", "E", "east", CIRCLE},
+	{"square", "Square button", "mouse1", "west", SQUARE}, {"triangle", "Triangle button", "mouse3", "north", TRIANGLE},
+	{"l", "L button", "Q", "lt", LTRIG}, {"r", "R button", "Left Shift", "rt", RTRIG},
+	{"start", "Start button", "Escape", "start", START}, {"select", "Select button", "Tab", "back", SELECT},
+	{"up", "D-pad Up", "Up", "dup", UP}, {"down", "D-pad Down", "Down", "ddown", DOWN},
+	{"left", "D-pad Left", "Left", "dleft", LEFT}, {"right", "D-pad Right", "Right", "dright", RIGHT},
+	{"tps", "TPS View", "P", "rstick", R3},
+	{"icl", "Item Cursor Left", "G", "dleft", 0},
+	{"icuse", "Item Cursor Activation", "H", "lb", PAD_R2},
+	{"map", "Map Zoom", "M", "none", 0},
+	{"macro", "Item Slot Macro Button", "none", "lstick", 0},
+};
+typedef struct { int type, code; } KSrc;   /* type 0 none, 1 a key (code: SDL_Keycode), 2 a mouse button (code: SDL_BUTTON_*) */
+static KSrc kb_src[A_N]; static int pad_src[A_N];
+static float act_val[A_N]; static int act_on[A_N];   /* this loop's value (0..1) and pressed state of each action */
+enum { KB_SLOTS = 10 };   /* the item slot keys, 1 to 0: fixed */
 /* A game's item slots on its touch screen (Phantasy Star Nova's Subpalette, packs/PCSG00351/hooks.c): slot 0..9's centre in
  * panel points (1920 x 1088), 1 if the slot can be tapped now (the game's HUD is up), else 0. NULL: the game has none, and
  * the Controls page doesn't list the slot keys. */
 int (*window_slot_pos)(int slot, int *x, int *y);
 static volatile int slot_tap_x, slot_tap_y; static volatile uint64_t slot_tap_until;   /* a slot key's tap: down until then (ns) */
-enum { KB_N = (int)(sizeof kb_binds / sizeof kb_binds[0]), KB_ITEM_CURSOR = KB_N - KB_SLOTS - 1 };
-/* A game's item cursor with a button of its own (Phantasy Star Nova, issue 10: its L both locks on and steps a cursor down
- * the Subpalette; packs/PCSG00351/hooks.c psn_cursor_pad). The game's hooks set window_item_cursor_offered, and the F10
- * Controls page then offers "item_cursor" (own, the default: L only locks on; l: the game's own L) and the key. With "own" the hooks
- * ask window_item_cursor_held() in L's place: held while the Item cursor key is, or a controller's left stick click (not
- * in a PS TV layout, where L3 is the game's), and for 70 ms of every 120 for each notch of the mouse wheel (captured). */
+static int slot_of_key(SDL_Keycode k) { return k >= SDLK_1 && k <= SDLK_9 ? (int)(k - SDLK_1) : k == SDLK_0 ? 9 : -1; }
+/* A touch on item slot s (0..9), when the game can take one: down at least 100 ms, and on while its key or button is held
+ * (slot_holding), so a Technique can be charged (12-12: a fixed 100 ms tap let go of it at once). It ends with
+ * slot_release, called when that key or button is let go. */
+static volatile int slot_holding;
+static int slot_tap(int s) {
+	int x, y;
+	if (!window_slot_pos) return 0;
+	const int ok = window_slot_pos(s, &x, &y);
+	if (ok) { slot_tap_x = x; slot_tap_y = y; slot_tap_until = SDL_GetTicksNS() + 100000000ull; slot_holding = 1; }
+	if (s == SLOT_MAP) fprintf(stderr, "    map: %s\n", ok ? "touched" : "not now (the game isn't in play)");
+	else fprintf(stderr, "    item slot %d: %s\n", s + 1, ok ? "touched" : "not now (the game isn't in play)");
+	return ok;
+}
+static void slot_release(void) { slot_holding = 0; }
+static SDL_Keycode slot_hold_key;   /* the slot key holding the touch (0: none) */
+static int slot_hold_act = -1;      /* the action whose controller button holds it, through the macro button (-1: none) */
+static int map_held;                /* Map Zoom's input holds it */
+/* The item highlight (Phantasy Star Nova: packs/PCSG00351/hooks.c psn_cursor_pad asks window_item_cursor_held for the PS TV's
+ * L2). Tested 12-11: each L2 press steps the highlight one slot left, whatever the D-pad holds, round the Subpalette's 10
+ * slots; nine presses end one slot right. The steps go as fast as the game reads its pad: pressed on one read, let go on
+ * the next (so nine take 18 reads, about 0.3 s at 60 reads a second), queued. */
 int window_item_cursor_offered;
-static volatile uint64_t ic_pulse_ns; static volatile int ic_pending;   /* the wheel's notches: the current one's start, the ones waiting */
-static volatile int ic_pad;   /* the controller's left stick click held */
-static void item_cursor_wheel(void) {
-	const uint64_t t = SDL_GetTicksNS();
-	if (t - ic_pulse_ns >= 120000000ull) ic_pulse_ns = t; else if (ic_pending < 3) ic_pending++;
+static volatile int ic_pending; static int ic_down;
+static void item_cursor_steps(int n) {
+	if (ic_pending) return;   /* (one move at a time: a press during one is dropped) */
+	ic_pending = n;
 }
-int window_item_cursor_held(void) {
-	const uint64_t t = SDL_GetTicksNS();
-	if (ic_pending > 0 && t - ic_pulse_ns >= 120000000ull) { ic_pulse_ns = t; ic_pending--; }
-	return kb_binds[KB_ITEM_CURSOR].held || ic_pad || (ic_pulse_ns && t - ic_pulse_ns < 70000000ull);
+int window_item_cursor_held(void) {   /* called on each of the game's pad reads */
+	if (ic_down) { ic_down = 0; return 0; }
+	if (ic_pending > 0) { ic_pending--; ic_down = 1; return 1; }
+	return 0;
 }
+/* short taps the runtime makes itself: the mouse wheel's D-pad up and down (queued, 100 ms each) */
+static uint64_t wheel_until; static uint32_t wheel_bit; static int wheel_pending[2];
+static void wheel_notch(int up) {
+	if (!settings_int("wheel_dpad", 1)) return;
+	if (wheel_pending[up] < 3) wheel_pending[up]++;
+}
+static int kb_parse(const char *s, KSrc *o) {
+	o->type = 0; o->code = 0;
+	if (!s || !*s || !strcmp(s, "none")) return 1;
+	if (!strncmp(s, "mouse", 5) && s[5] >= '1' && s[5] <= '5' && !s[6]) { o->type = 2; o->code = s[5] - '0'; return 1; }
+	SDL_Keycode k = SDL_GetKeyFromName(s); if (k == SDLK_UNKNOWN) return 0;
+	o->type = 1; o->code = (int)k; return 1;
+}
+static int pad_parse(const char *s) { for (int i = 0; i < P_N; i++) if (s && !strcmp(s, pad_src_ids[i])) return i; return -1; }
+static int binds_loaded;
+static void kb_reload(void) {   /* the bindings from settings (at start, and when the menu closes: a rebind may have changed them) */
+	binds_loaded = 1;
+	for (int i = 0; i < A_N; i++) {
+		char key[24], b[48];
+		snprintf(key, sizeof key, "kb_%s", acts[i].id);
+		if (i == A_MACRO || !kb_parse(settings_str(key, acts[i].kdef, b, sizeof b), &kb_src[i])) kb_parse(acts[i].kdef, &kb_src[i]);
+		snprintf(key, sizeof key, "pad_%s", acts[i].id);
+		int p = pad_parse(settings_str(key, acts[i].pdef, b, sizeof b)); pad_src[i] = p >= 0 ? p : pad_parse(acts[i].pdef);
+	}
+}
+static int names_family(void) {
+	char b[16]; const char *s = settings_str("button_names", "", b, sizeof b);
+	if (!strcmp(s, "ps")) return 0; if (!strcmp(s, "xbox")) return 1; if (!strcmp(s, "nintendo")) return 2;
+	extern int window_pad_family(void); const int f = window_pad_family(); return f > 0 ? f : 0;
+}
+int window_bind_names(void) { return names_family(); }
+int window_bind_count(void) { return A_N; }
+int window_bind_vita_count(void) { return A_VITA_N; }
+const char *window_bind_label(int i) { return i >= 0 && i < A_N ? acts[i].label : ""; }
+const char *window_bind_key_name(int i) {   /* "" unbound */
+	if (i < 0 || i >= A_N) return "";
+	if (!binds_loaded) kb_reload();
+	static const char *const mouse[6] = {"", "Left Mouse Button", "Middle Mouse Button", "Right Mouse Button", "Mouse Button 4", "Mouse Button 5"};
+	const KSrc *s = &kb_src[i];
+	return s->type == 2 ? mouse[s->code] : s->type == 1 ? SDL_GetKeyName((SDL_Keycode)s->code) : "";
+}
+const char *window_bind_pad_name(int i) { if (!binds_loaded) kb_reload(); return i >= 0 && i < A_N && pad_src[i] ? pad_src_names[names_family()][pad_src[i]] : ""; }
+/* the menu's Change: type 0 clears, 1 a key, 2 a mouse button (SDL_BUTTON_LEFT..X2) */
+void window_bind_key(int i, int type, int code) {
+	if (i < 0 || i >= A_N || i == A_MACRO) return;   /* (the macro button is the controller's only) */
+	char key[24], v[48]; snprintf(key, sizeof key, "kb_%s", acts[i].id);
+	if (type == 2 && code >= 1 && code <= 5) snprintf(v, sizeof v, "mouse%d", code);
+	else if (type == 1 && code) snprintf(v, sizeof v, "%s", SDL_GetKeyName((SDL_Keycode)code));
+	else snprintf(v, sizeof v, "none");
+	settings_set_str(key, v); settings_save(); kb_reload();
+}
+void window_bind_pad(int i, int src) {
+	if (i < 0 || i >= A_N || src < 0 || src >= P_N) return;
+	char key[24]; snprintf(key, sizeof key, "pad_%s", acts[i].id);
+	settings_set_str(key, pad_src_ids[src]); settings_save(); kb_reload();
+}
+/* a controller input as the menu's Change catches it: a button, or an axis pushed past most of its way (0: not one) */
+int window_pad_src_button(int b) {
+	switch (b) {
+	case SDL_GAMEPAD_BUTTON_SOUTH: return P_SOUTH; case SDL_GAMEPAD_BUTTON_EAST: return P_EAST;
+	case SDL_GAMEPAD_BUTTON_WEST: return P_WEST; case SDL_GAMEPAD_BUTTON_NORTH: return P_NORTH;
+	case SDL_GAMEPAD_BUTTON_BACK: return P_BACK; case SDL_GAMEPAD_BUTTON_START: return P_START;
+	case SDL_GAMEPAD_BUTTON_LEFT_STICK: return P_LSTICK; case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return P_RSTICK;
+	case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return P_LB; case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return P_RB;
+	case SDL_GAMEPAD_BUTTON_DPAD_UP: return P_DUP; case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return P_DDOWN;
+	case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return P_DLEFT; case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return P_DRIGHT;
+	case SDL_GAMEPAD_BUTTON_MISC1: return P_MISC; case SDL_GAMEPAD_BUTTON_TOUCHPAD: return P_TOUCHPAD;
+	case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1: return P_PADDLE1; case SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: return P_PADDLE2;
+	case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2: return P_PADDLE3; case SDL_GAMEPAD_BUTTON_LEFT_PADDLE2: return P_PADDLE4;
+	default: return 0;
+	}
+}
+int window_pad_src_axis(int axis, int value) {
+	if (value > -26000 && value < 26000) return 0;
+	switch (axis) {
+	case SDL_GAMEPAD_AXIS_LEFTX: return value < 0 ? P_LS_LEFT : P_LS_RIGHT;
+	case SDL_GAMEPAD_AXIS_LEFTY: return value < 0 ? P_LS_UP : P_LS_DOWN;
+	case SDL_GAMEPAD_AXIS_RIGHTX: return value < 0 ? P_RS_LEFT : P_RS_RIGHT;
+	case SDL_GAMEPAD_AXIS_RIGHTY: return value < 0 ? P_RS_UP : P_RS_DOWN;
+	case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: return value > 0 ? P_LT : 0;
+	case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: return value > 0 ? P_RT : 0;
+	default: return 0;
+	}
+}
+void window_binds_reset(void) {
+	for (int i = 0; i < A_N; i++) {
+		char key[24]; snprintf(key, sizeof key, "kb_%s", acts[i].id); settings_set_str(key, acts[i].kdef);
+		snprintf(key, sizeof key, "pad_%s", acts[i].id); settings_set_str(key, acts[i].pdef);
+	}
+	settings_save(); kb_reload();
+}
+static int kb_bound(SDL_Keycode k) { for (int i = 0; i < A_N; i++) if (kb_src[i].type == 1 && kb_src[i].code == (int)k) return 1; return slot_of_key(k) >= 0; }
+/* one input's value now, 0..1 */
+static float pad_value(SDL_Gamepad *pad, int src) {
+	if (!pad || src <= 0) return 0;
+	static const SDL_GamepadButton btn[P_N] = {
+		[P_SOUTH] = SDL_GAMEPAD_BUTTON_SOUTH, [P_EAST] = SDL_GAMEPAD_BUTTON_EAST, [P_WEST] = SDL_GAMEPAD_BUTTON_WEST, [P_NORTH] = SDL_GAMEPAD_BUTTON_NORTH,
+		[P_BACK] = SDL_GAMEPAD_BUTTON_BACK, [P_START] = SDL_GAMEPAD_BUTTON_START, [P_LSTICK] = SDL_GAMEPAD_BUTTON_LEFT_STICK, [P_RSTICK] = SDL_GAMEPAD_BUTTON_RIGHT_STICK,
+		[P_LB] = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, [P_RB] = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, [P_DUP] = SDL_GAMEPAD_BUTTON_DPAD_UP, [P_DDOWN] = SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+		[P_DLEFT] = SDL_GAMEPAD_BUTTON_DPAD_LEFT, [P_DRIGHT] = SDL_GAMEPAD_BUTTON_DPAD_RIGHT, [P_MISC] = SDL_GAMEPAD_BUTTON_MISC1,
+		[P_PADDLE1] = SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, [P_PADDLE2] = SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, [P_PADDLE3] = SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2,
+		[P_PADDLE4] = SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, [P_TOUCHPAD] = SDL_GAMEPAD_BUTTON_TOUCHPAD};
+	if (src == P_LT || src == P_RT) { const int v = SDL_GetGamepadAxis(pad, src == P_LT ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER); return v > 0 ? v / 32767.f : 0; }
+	if (src >= P_LS_UP) {
+		const int k = src - P_LS_UP;   /* 0 up 1 down 2 left 3 right, left stick then right */
+		const SDL_GamepadAxis ax = k % 4 >= 2 ? (k < 4 ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX) : (k < 4 ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY);
+		const float v = SDL_GetGamepadAxis(pad, ax) / 32767.f, d = (k % 2) ? v : -v;
+		return d > 0 ? (d > 1 ? 1 : d) : 0;
+	}
+	return SDL_GetGamepadButton(pad, btn[src]) ? 1.f : 0.f;
+}
+static int rel_on_now(void);
+static float kb_value(const KSrc *s) {
+	if (s->type == 1) { const bool *ks = SDL_GetKeyboardState(NULL); SDL_Scancode sc = SDL_GetScancodeFromKey((SDL_Keycode)s->code, NULL); return sc != SDL_SCANCODE_UNKNOWN && ks[sc] ? 1.f : 0.f; }
+	if (s->type == 2) return rel_on_now() && (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_MASK(s->code)) ? 1.f : 0.f;   /* (only a captured mouse: a free one is the touch screen) */
+	return 0;
+}
+/* every action from the inputs now, into `buttons` and the four stick axes (-1..1: left x, y, right x, y); idle: all let go */
+static float act_stick[4];
+static void binds_apply(SDL_Gamepad *pad, int idle) {
+	const uint64_t t = SDL_GetTicksNS();
+	uint32_t b = 0;
+	static int need_release[A_N];   /* held as the menu (or a dialog) let go of the input -- Escape or Confirm closing it: not the game's until let go */
+	{	/* the Item Slot Macro Button: while it is held, each controller button pressed is the game's no more (until let go)
+		 * and the Vita buttons in macro_slot_act tap their slot, as the 1-0 keys do */
+		static int down[A_N];
+		const int held = !idle && pad_value(pad, pad_src[A_MACRO]) > (act_on[A_MACRO] ? 0.3f : 0.45f);
+		for (int i = A_CROSS; i < A_N; i++) {
+			if (i == A_MACRO) continue;
+			const int p = held && pad_value(pad, pad_src[i]) > 0.45f;
+			if (p && !down[i]) for (int s = 0; s < 10; s++) if (macro_slot_act[s] == i && slot_tap(s)) { slot_hold_act = i; slot_hold_key = 0; }
+			if (p) need_release[i] = 1;
+			down[i] = p;
+		}
+		/* its touch lasts while that button is held, the macro button let go or not */
+		if (slot_hold_act >= 0 && (idle || pad_value(pad, pad_src[slot_hold_act]) < 0.3f)) { slot_hold_act = -1; slot_release(); }
+		if (slot_hold_key) {   /* a slot key's touch: while the key is down (read from the keyboard's state: no key-up is missed) */
+			const KSrc k = {1, (int)slot_hold_key};
+			if (idle || kb_value(&k) == 0) { slot_hold_key = 0; slot_release(); }
+		}
+	}
+	for (int i = 0; i < A_N; i++) {
+		float v = idle ? 0 : kb_value(&kb_src[i]); const float pv = idle ? 0 : pad_value(pad, pad_src[i]); if (pv > v) v = pv;
+		if (idle) need_release[i] = 1; else if (need_release[i] && v < 0.3f) need_release[i] = 0;
+		if (need_release[i]) v = 0;
+		const int was = act_on[i], on = was ? v > 0.3f : v > 0.45f;   /* (a trigger or a stick as a button: no chatter at the edge) */
+		act_val[i] = v; act_on[i] = on;
+		if (on) b |= acts[i].bit;
+		if (on && !was) {   /* pressed */
+			if (i == A_ICL && window_item_cursor_offered) item_cursor_steps(1);
+			if (i == A_MAP && slot_tap(SLOT_MAP)) { slot_hold_act = -1; slot_hold_key = 0; map_held = 1; }
+		}
+	}
+	if (map_held && !act_on[A_MAP]) { map_held = 0; slot_release(); }
+	if (!wheel_bit && (wheel_pending[0] || wheel_pending[1]) && t >= wheel_until + 60000000ull) {   /* the next notch's press, after a gap */
+		const int up = wheel_pending[1] > 0; wheel_pending[up]--; wheel_bit = up ? UP : DOWN; wheel_until = t + 100000000ull;
+	}
+	if (wheel_bit && t >= wheel_until) wheel_bit = 0;
+	b |= wheel_bit;
+	if (idle) { wheel_pending[0] = wheel_pending[1] = 0; wheel_bit = 0; }
+	buttons = b;
+	float lx = act_val[A_LR] - act_val[A_LL], ly = act_val[A_LD] - act_val[A_LU], rx = act_val[A_RR] - act_val[A_RL], ry = act_val[A_RD] - act_val[A_RU];
+	if (fabsf(lx) >= 1 && fabsf(ly) >= 1) { lx *= 0.7071f; ly *= 0.7071f; }   /* (two keys at once: a diagonal, not past the rim) */
+	if (fabsf(rx) >= 1 && fabsf(ry) >= 1) { rx *= 0.7071f; ry *= 0.7071f; }
+	act_stick[0] = lx; act_stick[1] = ly; act_stick[2] = rx; act_stick[3] = ry;
+}
+/* a right-analog input really held (past a resting stick's drift): then it, not the mouse's look, is the right stick */
+static int right_held(void) { return fabsf(act_stick[2]) > 0.25f || fabsf(act_stick[3]) > 0.25f; }
+static uint8_t stick_byte(float v) { v = v < -1 ? -1 : v > 1 ? 1 : v; return (uint8_t)lroundf(127.5f + v * 127.5f); }
 static void tilt_section_update(void) {
 	uint64_t t = __atomic_load_n(&tilt_tick_ns, __ATOMIC_RELAXED);
 	int on = t && SDL_GetTicksNS() - t < 250000000ull;
 	if (on && !tilt_section) {   /* what tilts, as a badge (overlay.cpp) */
 		const char *title = tilt_kind == 2 ? "Slide" : "Balance", *verb = tilt_kind == 2 ? "steer" : "tilt";
 		char msg[160];
-		if (kbm_on) snprintf(msg, sizeof msg, "[%s] [%s] %s left / right", SDL_GetKeyName(kb_binds[KB_MOVE_LEFT].kc), SDL_GetKeyName(kb_binds[KB_MOVE_RIGHT].kc), verb);
+		if (kbm_on) snprintf(msg, sizeof msg, "[%s] [%s] %s left / right", window_bind_key_name(A_LL), window_bind_key_name(A_LR), verb);
 		else if (!pad_gyro) snprintf(msg, sizeof msg, "Left stick: %s left / right", verb);
 		else snprintf(msg, sizeof msg, "Tilt the controller to %s", verb);
 		overlay_toast_titled(title, msg, 5.0);
 	}
 	tilt_section = on;
 }
-static void kb_reload(void) {   /* the bindings from settings (at start, and when the menu closes: a rebind may have changed them) */
-	for (int i = 0; i < KB_N; i++) {
-		char b[48]; const char *name = settings_str(kb_binds[i].key, kb_binds[i].def, b, sizeof b);
-		SDL_Keycode k = SDL_GetKeyFromName(name);
-		kb_binds[i].kc = k != SDLK_UNKNOWN ? k : SDL_GetKeyFromName(kb_binds[i].def);
-	}
-	char sb[16]; shoulders_swapped = !strcmp(settings_str("shoulder_buttons", "triggers", sb, sizeof sb), "bumpers");
-	other_l2r2 = !strcmp(settings_str("other_shoulders", "touch", sb, sizeof sb), "l2r2");
-	if (!other_l2r2) buttons &= ~(PAD_L2 | PAD_R2);   /* (back to the cursor: nothing left held) */
-}
-int window_kb_count(void) { return window_slot_pos ? KB_N : window_item_cursor_offered ? KB_N - KB_SLOTS : KB_ITEM_CURSOR; }   /* (the game's own keys last: listed for a game that has them) */
-const char *window_kb_label(int i) { return i >= 0 && i < KB_N ? kb_binds[i].label : ""; }
-const char *window_kb_key_name(int i) { return i >= 0 && i < KB_N ? SDL_GetKeyName(kb_binds[i].kc) : ""; }
-void window_kb_bind(int i, SDL_Keycode k) {   /* the menu's Rebind: that action now on that key (a key another action had is taken from it) */
-	if (i < 0 || i >= KB_N || k == SDLK_UNKNOWN) return;
-	for (int j = 0; j < KB_N; j++) if (j != i && kb_binds[j].kc == k) { kb_binds[j].kc = SDLK_UNKNOWN; settings_set_str(kb_binds[j].key, ""); }
-	kb_binds[i].kc = k; settings_set_str(kb_binds[i].key, SDL_GetKeyName(k)); settings_save();
-}
-void window_kb_reset(void) { for (int i = 0; i < KB_N; i++) settings_set_str(kb_binds[i].key, kb_binds[i].def); settings_save(); kb_reload(); }
 int window_kbm_active(void) { return kbm_on; }
+static int rel_on_now(void) { return rel_on; }
 /* a game's raw-look hook, once per game frame: the mouse's motion since its last call, in counts (y down),
  * and whether the mouse is looking at all (0: nothing to apply, the deltas are 0) */
 /* RECOMP_INPUT_MOUSE="from-to:dx,dy;...": mouse counts per call over presented-frame ranges -- a headless
@@ -253,7 +460,6 @@ static void raw_look_toggle(void) {
 	window_set_raw_look(!window_raw_look());
 	overlay_toast_titled("Mouse aim", raw_look ? "Direct: the game turns as far as the mouse moves [F8]" : "Stick: the mouse drives the right stick [F8]", 3.0);
 }
-static int kb_find(SDL_Keycode k) { for (int i = 0; i < KB_N; i++) if (kb_binds[i].kc == k && k != SDLK_UNKNOWN) return i; return -1; }
 
 /* ---- aspect modes (the overlay's Display page, settings key "aspect"): how the Vita's 960x544
  * picture meets a window of any other shape. fit (today's default): letterbox, the whole picture
@@ -351,8 +557,8 @@ static void touch_to_point(int tx, int ty, float *x, float *y) {
 int window_slot_label(int slot, float *x, float *y, const char **name) {
 	int tx, ty;
 	if (!window_slot_pos || !kbm_on || slot < 0 || slot >= KB_SLOTS) return 0;
-	const SDL_Keycode k = kb_binds[KB_N - KB_SLOTS + slot].kc;
-	if (k == SDLK_UNKNOWN || !window_slot_pos(slot, &tx, &ty)) return 0;
+	const SDL_Keycode k = slot == 9 ? SDLK_0 : (SDL_Keycode)(SDLK_1 + slot);
+	if (!window_slot_pos(slot, &tx, &ty)) return 0;
 	touch_to_point(tx, ty, x, y); *name = SDL_GetKeyName(k);
 	return 1;
 }
@@ -433,7 +639,7 @@ int window_touch_contacts(int port, int *keys, int *xs, int *ys, int max) {
 	if (cur_down && cur_mode == port + 1) ADD(2, cur_x[port], cur_y[port]);
 	if (cur_down && cur2_on && cur_mode == port + 1) ADD(3, cur2_x[port], cur2_y[port]);   /* (the second cursor: key 3) */
 	if (port == 0 && flick_down) ADD(4, flick_x, flick_y);   /* (a right-stick flick's swipe: key 4) */
-	if (port == 0 && SDL_GetTicksNS() < slot_tap_until) ADD(7, slot_tap_x, slot_tap_y);   /* (an item slot key's tap: key 7) */
+	if (port == 0 && (slot_holding || SDL_GetTicksNS() < slot_tap_until)) ADD(7, slot_tap_x, slot_tap_y);   /* (an item slot key's tap: key 7) */
 	if (port == 0 && twist_down) { ADD(5, twist_x[0], twist_y[0]); ADD(6, twist_x[1], twist_y[1]); }   /* (a twist's two fingers: keys 5, 6) */
 	for (int i = 0; i < TP_FINGERS; i++) if (tp_down[i] && tp_port[i] == port) ADD(10 + i, tp_x[i], tp_y[i]);
 	for (int i = 0; i < ST_FINGERS; i++) if (st_down[i] && st_port[i] == port) ADD(20 + i, st_x[i], st_y[i]);   /* (a touchscreen's fingers: keys 20+) */
@@ -488,7 +694,7 @@ static void key_script(void) {
 		unsigned long long f; char kind[8], name[32];
 		if (sscanf(p, "%llu:%7[a-z]:%31[^;]", &f, kind, name) < 3) { p = 0; break; }
 		if (display_frames() < f) break;
-		if (!strcmp(kind, "wheel")) { item_cursor_wheel(); fprintf(stderr, "    key script: frame %llu: wheel\n", (unsigned long long)display_frames()); p = strchr(p, ';'); if (p) p++; continue; }
+		if (!strcmp(kind, "wheel")) { wheel_notch(1); fprintf(stderr, "    key script: frame %llu: wheel\n", (unsigned long long)display_frames()); p = strchr(p, ';'); if (p) p++; continue; }
 		SDL_Event ev; SDL_zero(ev);
 		ev.type = !strcmp(kind, "up") ? SDL_EVENT_KEY_UP : SDL_EVENT_KEY_DOWN; ev.key.key = SDL_GetKeyFromName(name); ev.key.down = ev.type == SDL_EVENT_KEY_DOWN;
 		SDL_PushEvent(&ev);
@@ -892,7 +1098,7 @@ void window_input(uint32_t *b, uint8_t s[4]) {
 void window_input_pad2(uint32_t *b, uint8_t s[4]) {
 	const uint32_t v = buttons;
 	window_input(b, s);
-	*b = (*b & ~(LTRIG | RTRIG)) | (v & LTRIG ? L1 : 0) | (v & RTRIG ? R1 : 0) | (v & PAD_L2 ? LTRIG : 0) | (v & PAD_R2 ? RTRIG : 0) | (pad_l2r2() ? v & (L3 | R3) : 0);
+	*b = (*b & ~(LTRIG | RTRIG)) | (v & LTRIG ? L1 : 0) | (v & RTRIG ? R1 : 0) | (v & PAD_L2 ? LTRIG : 0) | (v & PAD_R2 ? RTRIG : 0) | (v & (L3 | R3));   /* (PSO2-Nova: these bits come only from their actions now -- Item Cursor Activation, TPS View) */
 }
 
 static uint32_t pad_bit(int b) {
@@ -1121,7 +1327,7 @@ void window_run(void *(*fn)(void *), void *arg) {
 			 * closed. Opening (or re-opening by the same gamepad combo) clears whatever buttons/touch
 			 * were down so the game never sees them as still held on resume. */
 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F10) { overlay_toggle(); if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
-			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_ESCAPE) { if (overlay_is_open()) overlay_close(); else overlay_bar_dismiss(); }   /* (closed: Escape hides the menu bar and its menus) */
+			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_ESCAPE) { if (overlay_is_open()) { overlay_close(); continue; } else overlay_bar_dismiss(); }   /* (closed: Escape hides the menu bar and its menus -- and is Start by default: binds_apply; closing the menu, it is not) */
 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) { overlay_toggle(); if (overlay_is_open()) { buttons = 0; touch_down = 0; gamepad_touch_release(); } }
 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) pad_back = 1;
 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) { pad_back = 0; pad_combo_latch = 0; }
@@ -1171,50 +1377,19 @@ void window_run(void *(*fn)(void *), void *arg) {
 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F9) {   /* a VERIFY build's hand-held count window (verify.c sets window_f9) */
 				if (window_f9) window_f9(); else fprintf(stderr, "F9: count windows need the verify build (vitarecomp build <title> verify)\n");
 			}
-			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F8) raw_look_toggle();   /* the experimental raw mouse look (hooks.c) */
 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F4) { extern void gfx_gpu_fsr_toggle(void); gfx_gpu_fsr_toggle(); }   /* FSR 3.1 anti-aliasing off and on, live (RECOMP_FSR: gfx_gpu.c) */
 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F7) { extern void camera_light_toggle(void); camera_light_toggle(); }   /* the rear camera's lamp (camera.c: Uncharted's hold-it-to-the-light puzzles) */
 			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F2) { extern void gfx_gpu_render_scale_cycle(void); gfx_gpu_render_scale_cycle(); }   /* the GPU backend's internal resolution, 1x -> 2x -> ... -> 6x, from the next frame */
-			if ((e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type == SDL_EVENT_KEY_UP) {   /* the bound keys (kb_binds) */
-				int i = kb_find(e.key.key), dn = e.type == SDL_EVENT_KEY_DOWN;
-				if (i >= KB_N - KB_SLOTS && dn && window_slot_pos) {   /* an item slot key: a 100 ms tap on the slot, when the game can take one */
-					int x, y;
-					const int s = i - (KB_N - KB_SLOTS);
-					if (window_slot_pos(s, &x, &y)) { slot_tap_x = x; slot_tap_y = y; slot_tap_until = SDL_GetTicksNS() + 100000000ull; }
-					fprintf(stderr, "    item slot %d: %s\n", s + 1, SDL_GetTicksNS() < slot_tap_until ? "tapped" : "not now (the game isn't in play)");
-				}
-				if (i >= 0) {
-					kb_binds[i].held = dn;
-					if (kb_binds[i].bit && !display_pstv_active()) { if (dn) buttons |= kb_binds[i].bit; else buttons &= ~kb_binds[i].bit; }   /* (the PS TV layout: a controller's only, kbm_used) */
-					if (dn) { kbm_used(); kbm_auto = 1; snprintf(kbm_why, sizeof kbm_why, "the key %s", SDL_GetKeyName(e.key.key)); }
-				}
+			if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {   /* the keys themselves are read by binds_apply; here, the item slot keys' taps and the scheme */
+				const int s = slot_of_key(e.key.key);
+				if (s >= 0 && slot_tap(s)) { slot_hold_key = e.key.key; slot_hold_act = -1; }   /* an item slot key (held: binds_apply lets go) */
+				if (kb_bound(e.key.key)) { kbm_used(); kbm_auto = 1; snprintf(kbm_why, sizeof kbm_why, "the key %s", SDL_GetKeyName(e.key.key)); }
 			}
 			if (e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE) {
 				if (e.gsensor.sensor == SDL_SENSOR_ACCEL) motion_feed_accel(e.gsensor.data, e.gsensor.sensor_timestamp);
 				else if (e.gsensor.sensor == SDL_SENSOR_GYRO) motion_feed_gyro(e.gsensor.data, e.gsensor.sensor_timestamp);
 			}
-			if ((e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) && e.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_STICK)
-				ic_pad = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && !display_pstv_active() && !pad_l2r2();   /* L3: the item cursor's own button (window_item_cursor_held) */
-			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) motion_recenter();   /* R3 (the Vita has no stick clicks): the gyro's heading becomes straight ahead */
-			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
-				int dn = e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, b = e.gbutton.button;
-				if (b == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER || b == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) {
-					const int k = b == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
-					if (shoulders_swapped) pad_main(pad, k, dn); else pad_second(pad, k, dn);
-				} else if (b == SDL_GAMEPAD_BUTTON_SOUTH && (cur_mode || cur_down || cur_cross)) {
-					cur_cross = dn && cur_mode;            /* Cross is the touch while a bumper is held */
-					cur_down = cur_mode && (cur_cross || cur_trig[0] || cur_trig[1]);
-					if (!dn) buttons &= ~CROSS;            /* (a Cross pressed before the bumper, let go after) */
-				} else if (dn) buttons |= pad_bit(b);
-				else buttons &= ~pad_bit(b);
-			}
-			if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
-				/* a trigger is pressed past ~37%, released under ~24% (no chatter at the edge) */
-				const int k = e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, was = ptrig[k];
-				if (!was && e.gaxis.value > 12000) ptrig[k] = 1;
-				else if (was && e.gaxis.value < 8000) ptrig[k] = 0;
-				if (ptrig[k] != was) { if (shoulders_swapped) pad_second(pad, k, ptrig[k]); else pad_main(pad, k, ptrig[k]); }
-			}
+			/* (PSO2-Nova: the controller's buttons, triggers and sticks are read by binds_apply; no touch cursor, no gyro recentre) */
 			if (e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN || e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION || e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_UP) {
 				int f = e.gtouchpad.finger;
 				if (e.gtouchpad.touchpad == 0 && f >= 0 && f < TP_FINGERS) {
@@ -1234,7 +1409,7 @@ void window_run(void *(*fn)(void *), void *arg) {
 			if (!rel_on && e.type == SDL_EVENT_MOUSE_MOTION && now_us() - rel_since_us >= 60000 &&
 			    !overlay_mouse_captured() && settings_int("mouse_look", 1) &&   /* Ignore capture-release warps. */
 			    fabsf(e.motion.xrel) + fabsf(e.motion.yrel) > 3.0f && !(SDL_GetModState() & SDL_KMOD_ALT)) { kbm_auto = 1; snprintf(kbm_why, sizeof kbm_why, "the mouse, not captured"); }
-			if (rel_on && e.type == SDL_EVENT_MOUSE_WHEEL && e.wheel.y != 0.0f) { if (window_item_cursor_offered) item_cursor_wheel(); continue; }   /* captured: a notch steps the item cursor (with item_cursor = own) */
+			if (rel_on && e.type == SDL_EVENT_MOUSE_WHEEL && e.wheel.y != 0.0f) { wheel_notch(e.wheel.y > 0); continue; }   /* captured: a notch is the D-pad's up or down ("wheel_dpad") */
 			if (rel_on && (e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP)) {   /* captured: the look, and R / L */
 				if (e.type == SDL_EVENT_MOUSE_MOTION && now_us() - rel_since_us < 60000) continue;
 				if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT && gesture_wanted()) {   /* a swipe: see window_touch_gesture_hint */
@@ -1265,11 +1440,7 @@ void window_run(void *(*fn)(void *), void *arg) {
 					int qx = (int)lroundf(e.motion.xrel * 256.0f), qy = (int)lroundf(e.motion.yrel * 256.0f);
 					__atomic_fetch_add(&mouse_dx_q8, qx, __ATOMIC_RELAXED); __atomic_fetch_add(&mouse_dy_q8, qy, __ATOMIC_RELAXED);
 					look_dx_q8 += qx; look_dy_q8 += qy;
-				} else {
-					int dn = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-					if (e.button.button == SDL_BUTTON_LEFT) { kbm_lmb = dn; if (dn) buttons |= RTRIG; else buttons &= ~RTRIG; }
-					if (e.button.button == SDL_BUTTON_RIGHT) { kbm_rmb = dn; if (dn) buttons |= LTRIG; else buttons &= ~LTRIG; }
-				}
+				}   /* (the captured buttons are actions of their own: binds_apply) */
 				continue;
 			}
 			int tx, ty;
@@ -1287,7 +1458,7 @@ void window_run(void *(*fn)(void *), void *arg) {
 			static uint64_t last; uint64_t t = now_us(); double dt = last ? (t - last) / 1e6 : 0; last = t;
 			if (dt > 0.1) dt = 0.1;
 			static int loaded; if (!loaded) { loaded = 1; kb_reload(); }
-			char mb[8]; const char *mode = settings_str("input_mode", "auto", mb, sizeof mb);
+			const char *mode = "auto";   /* (PSO2-Nova: no "Play with" row -- every input works in either scheme (binds_apply); the scheme only picks the mouse's capture) */
 			int on = !strcmp(mode, "kbm") ? 1 : !strcmp(mode, "pad") ? 0 : kbm_auto;
 			const int pstv = display_pstv_active();   /* the PS TV layout is a controller's only: no keyboard-and-mouse scheme, no capture */
 			if (on && pstv) { kbm_used(); on = 0; }
@@ -1295,11 +1466,12 @@ void window_run(void *(*fn)(void *), void *arg) {
 			if (on != kbm_on) { extern uint64_t display_frames(void); fprintf(stderr, "    input: %s (%s%s, frame %llu)\n", on ? "keyboard and mouse" : "the controller", strcmp(mode, "auto") ? "Play with: " : "", strcmp(mode, "auto") ? mode : kbm_why[0] ? kbm_why : "start", (unsigned long long)display_frames()); }
 			if (on && !kbm_on && !said) { said = 1; overlay_toast_titled("Keyboard & mouse", "The mouse looks and aims -- hold [Alt] for the cursor\nControls: [F10]", 6.0); }
 			kbm_on = on;
-			/* Sample all four axes when the controller owns the
-			 * sticks. A held axis may not produce a new SDL event on a switch. */
-			if (!on && !input_captured) for (int i = 0; i < 4; i++)
-				sticks[i] = pad ? (uint8_t)((SDL_GetGamepadAxis(pad, (SDL_GamepadAxis)i) + 32768) >> 8) : 128;
-			int want = (on || (window_raw_look() && !pstv)) && settings_int("mouse_look", 1) && !input_captured && win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) && !(SDL_GetModState() & SDL_KMOD_ALT);
+			/* every action from the keyboard, the captured mouse and the controller (binds_apply); the sticks from theirs -- with
+			 * keyboard and mouse, the right stick is the mouse's look below unless a right-analog input is held */
+			binds_apply(pad, input_captured);
+			if (input_captured) for (int i = 0; i < 4; i++) sticks[i] = 128;
+			else for (int i = 0; i < 4; i++) if (!on || i < 2 || right_held()) sticks[i] = stick_byte(act_stick[i]);
+			int want = on && settings_int("mouse_look", 1) && !input_captured && win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) && !(SDL_GetModState() & SDL_KMOD_ALT);
 			/* SDL's own state, not just ours: the system can drop the capture behind our back (a focus change as
 			 * the window opens, say) and rel_on then claimed a capture that wasn't there -- the pointer showed,
 			 * left the window and stopped tracking at its edge. Re-applied whenever the two disagree. */
@@ -1336,17 +1508,14 @@ void window_run(void *(*fn)(void *), void *arg) {
 				if (motion_use_virtual(on || !pad_gyro, &roll)) tilt = roll > TILT_MAX ? TILT_MAX : roll < -TILT_MAX ? -TILT_MAX : roll;
 				float want = 0;
 				if (tilt_section && !overlay_is_open()) {
-					if (on) want = (float)(kb_binds[KB_MOVE_RIGHT].held - kb_binds[KB_MOVE_LEFT].held) * TILT_MAX;   /* A / D: eased toward a full tilt while held */
+					if (on) want = (act_val[A_LR] - act_val[A_LL]) * TILT_MAX;   /* A / D: eased toward a full tilt while held */
 					else if (!pad_gyro) { float sx = (sticks[0] - 127.5f) / 127.5f; if (fabsf(sx) < 0.12f) sx = 0; want = sx * TILT_MAX; }   /* the left stick, analog */
 				}
 				tilt += (want - tilt) * (float)(1.0 - exp(-dt / (on ? 0.12 : 0.06)));   /* (out of a section: back to level) */
 				motion_feed_virtual(tilt, SDL_GetTicksNS());   /* (dropped unless the virtual pad is the source) */
 			}
 			if (on && !input_captured) {   /* Host prompts keep the guest sticks neutral. */
-				int x = kb_binds[KB_MOVE_RIGHT].held - kb_binds[KB_MOVE_LEFT].held, y = kb_binds[KB_MOVE_DOWN].held - kb_binds[KB_MOVE_UP].held;
-				float k = x && y ? 0.7071f : 1.0f;
-				sticks[0] = (uint8_t)lroundf(127.5f + x * k * 127.5f); sticks[1] = (uint8_t)lroundf(127.5f + y * k * 127.5f);
-				/* the look's stand-in: no raw-look hook has taken the motion lately -- counts per second
+				/* (the left stick: binds_apply's, above) the look's stand-in: no raw-look hook has taken the motion lately -- counts per second
 				 * as a right-stick deflection (about 900 counts/s full tilt at sensitivity 1), eased over ~8 ms */
 				static float vx, vy;
 				int raw = t - raw_taken_us < 300000;
@@ -1376,7 +1545,7 @@ void window_run(void *(*fn)(void *), void *arg) {
 					float m2 = dz + m * (1 - dz); if (m2 > 1) m2 = 1;
 					ox = vx * m2 / m; oy = vy * m2 / m;
 				} else ox = oy = 0;
-				sticks[2] = (uint8_t)lroundf(127.5f + ox * 127.5f); sticks[3] = (uint8_t)lroundf(127.5f + oy * 127.5f);
+				if (!right_held()) { sticks[2] = (uint8_t)lroundf(127.5f + ox * 127.5f); sticks[3] = (uint8_t)lroundf(127.5f + oy * 127.5f); }
 			}
 		}
 		{	/* a gesture window: a right-stick flick swipes (see flick_down) */
@@ -1489,14 +1658,9 @@ void window_run(void *(*fn)(void *), void *arg) {
 			if (open) { /* keep gameplay neutral throughout the prompt. */
 				buttons = 0; touch_down = 0; kbm_lmb = kbm_rmb = 0;
 				gamepad_touch_release();
-				for (int i = 0; i < KB_N; i++) kb_binds[i].held = 0;
-				ic_pad = 0;
 				for (int i = 0; i < 4; i++) sticks[i] = 128;
 			}
-			if (was_open && !open) {
-				kb_reload();   /* (the Controls page may have rebound keys) */
-				pad_resync(pad);   /* and L and R: one held through the menu sends no new event (the other pair, held through, waits for a new press) */
-			}
+			if (was_open && !open) kb_reload();   /* (the Controls page may have rebound inputs; anything held through the menu waits to be let go: binds_apply) */
 			was_open = open;
 		}
 		if (overlay_wants_quit()) { extern void host_summary(const char *why); extern void gfx_gpu_quit(void); host_summary("window closed"); gfx_gpu_quit(); _exit(0); }
