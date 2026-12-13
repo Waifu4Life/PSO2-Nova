@@ -1,4 +1,4 @@
-/* Modified for PSO2-Nova on 2026-12-10 and 2026-12-11 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
+/* Modified for PSO2-Nova on 2026-12-10, 2026-12-11 and 2026-12-12 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /*
  * Phantasy Star Nova (PCSG00351): its hooks, built into this game alone (runtime/build.py RECOMP_PACK_SOURCES);
  * packs/PCSG00351/pack.toml's HOOKS= / IHOOKS= place them (1.05 addresses). What every game's hooks share is
@@ -166,6 +166,31 @@ void recomp_hook_psn_mouse_look(Cpu *c) {
 	wrf(cam + 0x180, yaw); wrf(cam + 0x184, pitch);
 	if (tr) { static uint64_t sec; const uint64_t s = display_frames() / 60;
 		if (s != sec) { sec = s; fprintf(stderr, "    psn look: camera %#x yaw %.3f pitch %.3f (limits %.3f..%.3f) last dx %.1f dy %.1f\n", cam, yaw, pitch, rdf(cam + 0x298), rdf(cam + 0x29c), dx, dy); } }
+}
+
+/*
+ * Camera distance and field of view (2026-12-12). fn_81882bca (camera, ..., s0 dt) places the field camera: the eye is the
+ * look-at point plus the direction of yaw +0x180 / pitch +0x184 times the distance at +0x1d0, and +0x1cc is copied to
+ * +0x60 (the field of view). Two IHOOKS change only the values it just loaded, never the camera's own fields:
+ * psn_cam_distance after `vldr s5, [r4, #0x1d0]` (0x8188303e) multiplies s5 by window_cam_distance (Camera Zoom In /
+ * Out, settings "cam_distance"); psn_cam_fov after `vldr s8, [r4, #0x1cc]` (0x81883042) widens s8 by the shared "fov"
+ * setting (fov_scale; radians, or degrees if the value is over pi). RECOMP_PSN_CAM_TRACE=1 logs both each second.
+ */
+void recomp_ihook_psn_cam_distance(Cpu *c, int reg) {
+	(void)reg;
+	const float k = window_cam_distance(), d = c->vfp.f[5];
+	if (k != 1.0f && d > 0) c->vfp.f[5] = d * k;
+	static int tr = -1; if (tr < 0) tr = getenv("RECOMP_PSN_CAM_TRACE") != 0;
+	if (tr) { static uint64_t sec; const uint64_t s = display_frames() / 60; if (s != sec) { sec = s; fprintf(stderr, "    psn cam: distance %.3f x %.2f\n", d, k); } }
+}
+void recomp_ihook_psn_cam_fov(Cpu *c, int reg) {
+	(void)reg;
+	const float f = c->vfp.f[8];
+	const int deg = f > 3.2f && f < 180.0f;
+	const double r = deg ? f * (M_PI / 180.0) : f, s = fov_scale(r);
+	if (s > 0) c->vfp.f[8] = (float)(deg ? s * (180.0 / M_PI) : s);
+	static int tr = -1; if (tr < 0) tr = getenv("RECOMP_PSN_CAM_TRACE") != 0;
+	if (tr) { static uint64_t sec; const uint64_t t = display_frames() / 60; if (t != sec) { sec = t; fprintf(stderr, "    psn cam: fov %.4f -> %.4f\n", f, c->vfp.f[8]); } }
 }
 
 /* in play or not (psn_slot_pos's test), each second: the slot keys' trace */

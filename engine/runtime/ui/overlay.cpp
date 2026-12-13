@@ -274,7 +274,9 @@ extern "C" { int window_bind_count(void); int window_bind_vita_count(void); cons
              const char *window_bind_key_name(int i); const char *window_bind_pad_name(int i); int window_bind_names(void);
              void window_bind_key(int i, int type, int code); void window_bind_pad(int i, int src); void window_binds_reset(void);
              int window_pad_src_button(int b); int window_pad_src_axis(int axis, int value); int window_kbm_active(void);
-             extern int window_item_cursor_offered; extern int (*window_slot_pos)(int slot, int *x, int *y); }
+             extern int window_item_cursor_offered; extern int (*window_slot_pos)(int slot, int *x, int *y);
+             float window_cam_distance(void); void window_cam_distance_set(float v, int save); int window_bind_pad_fixed(int i);
+             extern const char *(*window_music_status)(char *buf, int n); extern void (*window_music_open_folder)(void); }
 static int g_rebind_kb = -1, g_rebind_pad = -1, g_rebind_frame;   /* the action whose input is being caught, and the frame the page last drew */
 /* While a controller input is caught, and a moment after, the controller drives nothing in the menu: ImGui's backend reads the
  * pad's state itself (not these events), so LB / RB would switch sections and the press would act on the page */
@@ -562,6 +564,11 @@ static void page_game(void) {
 		ui::row("Field of view", "A wider view. 1.00× is the game's own.");
 		ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::SliderFloat("##fov", &P.fov, 0.75f, 1.5f, "%.2f×")) set_fov(P.fov);
 	}
+	if (game_option("cam_distance")) {   /* PSO2-Nova: window.c's Camera Zoom In / Out change the same value */
+		ui::row("Camera distance", "How far the camera stays behind you. 1.00× is the game's own. Camera Zoom In / Out (Page Up / Page Down, or the Item Slot Macro Button with the right stick up / down) change it while you play.");
+		float cd = window_cam_distance();
+		ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::SliderFloat("##camdist", &cd, 0.5f, 2.5f, "%.2f×")) window_cam_distance_set(cd, 1);
+	}
 	if (game_option("view_distance")) {
 		ui::row("View distance", "How far fading scenery reaches. 1.00× is the game's own.");
 		ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::SliderFloat("##view", &P.view, 1.0f, 3.0f, "%.2f×")) set_view(P.view);
@@ -616,6 +623,28 @@ static void page_game(void) {
 	}
 	ui::row("Volume");
 	{ float pct = P.vol * 100.0f; ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::SliderFloat("##vol", &pct, 0.0f, 100.0f, "%.0f%%")) set_volume(pct / 100.0f); }
+	if (game_option("music") && window_music_status) {   /* PSO2-Nova (2026-12-12): Your Music (packs/PCSG00351/music.c) */
+		ui::row("Your music", "Your own songs during quests, through their fights. They fade out while the game plays music of its own you keep (the camp, Emergency Trials, the results, cutscenes) and come back where they stopped. Your Music On / Off (N, or the Item Slot Macro Button with Start) stops and starts them, and gives the game its battle music back.");
+		{ bool on = settings_int("music_on", 1) != 0; if (ui::toggle("music", &on)) { settings_set_int("music_on", on ? 1 : 0); settings_save(); } }
+		ui::row("Your music's songs", "Random: every song in the Music folder and the folders in it, shuffled. Per quest: a quest plays the songs in its own folder, Music\\Quests\\<the quest's number> (made for you), and every song when its folder is empty.");
+		{	static const char *const names[2] = {"Random##mm", "Per quest##mm"};
+			char cur[16]; settings_str("music_mode", "random", cur, sizeof cur);
+			int v = !std::strcmp(cur, "quest");
+			if (ui::segmented(names, 2, &v)) { settings_set_str("music_mode", v ? "quest" : "random"); settings_save(); }
+		}
+		ui::row("The game's battle music", "Which fights keep the game's own music; in the others it is silenced and your songs play on. With bosses: the bosses and the Gigantes keep theirs (it fades your songs out until it ends). Every battle: the game's battle music always, your songs only between fights.");
+		{	static const char *const names[2] = {"With bosses##gb", "Every battle##gb"}, *const ids[2] = {"bosses", "all"};
+			char cur[16]; settings_str("music_game_battles", "bosses", cur, sizeof cur);
+			int v = !std::strcmp(cur, "all") ? 1 : 0;
+			if (ui::segmented(names, 2, &v)) { settings_set_str("music_game_battles", ids[v]); settings_save(); }
+		}
+		ui::row("Your music's volume", "Against the game's sound; the Volume above turns both.");
+		{ float pct = (float)settings_float("music_volume", 0.2) * 100.0f; ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::SliderFloat("##mvol", &pct, 0.0f, 100.0f, "%.0f%%")) { settings_set_float("music_volume", pct / 100.0f); settings_save(); } }
+		{	char b[320]; window_music_status(b, sizeof b);
+			ImGui::PushStyleColor(ImGuiCol_Text, ui::muted); ImGui::TextWrapped("%s", b); ImGui::PopStyleColor();
+			if (window_music_open_folder && ImGui::Button("Open the Music folder")) window_music_open_folder();
+		}
+	}
 	ui::rows_end();
 }
 extern "C" int camera_light(void); extern "C" void camera_light_set(int on);
@@ -701,7 +730,9 @@ static void page_controls(void) {
 			ImGui::TableNextRow();
 			ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(window_bind_label(i));
 			ImGui::TableNextColumn(); bind_cell(i, false);
-			ImGui::TableNextColumn(); bind_cell(i, true);
+			ImGui::TableNextColumn();
+			if (window_bind_pad_fixed(i)) { ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("--"); }   /* (Camera Zoom: Macro + Right Stick) */
+			else bind_cell(i, true);
 		}
 		if (part && window_slot_pos) {   /* (fixed: the touch screen's slots) */
 			ImGui::TableNextRow();
@@ -716,7 +747,7 @@ static void page_controls(void) {
 			ImGui::TableNextColumn(); bind_cell(n - 1, true);
 		}
 		ImGui::EndTable();
-		if (part) ui::muted_wrapped("Macro + D-pad Left (6), D-pad Up (7), D-pad Right (8), D-pad Down (9), □ (5), △ (4), ○ (3), × (2), L (0), R (1).");
+		if (part) ui::muted_wrapped("Macro + D-pad Left (6), D-pad Up (7), D-pad Right (8), D-pad Down (9), □ (5), △ (4), ○ (3), × (2), L (0), R (1). Macro + Right Stick Up / Down: Camera Zoom In / Out. Macro + Start: Your Music On / Off.");
 	}
 	ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 0.3f));
 	if (ImGui::Button("Reset controls to the defaults")) { window_binds_reset(); g_rebind_kb = g_rebind_pad = -1; }

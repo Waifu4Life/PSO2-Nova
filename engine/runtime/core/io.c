@@ -1,3 +1,4 @@
+/* Modified for PSO2-Nova on 2026-12-12 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /* Vita system calls on the host: file I/O (SceIofilemgr, at libkernel's sceIo* level) with Vita
  * paths mapped under RECOMP_FS, and the FIOS2 kernel's overlay resolver (SceFios2User). These are
  * the game's direct sceIo calls and, when a game's conf loads libfios2 (Sony's FIOS as recompiled
@@ -196,6 +197,12 @@ static void addcont_marker(const char *gp, const char *hp) {
 		p += l;
 	}
 }
+/* PSO2-Nova (2026-12-12): a game's watch on its own file reads. io_watch_open, when set, is asked about each file opened
+ * for reading (its host path) and returns a tag (1..255, 0: not watched); io_watch_read then hears of every read of a
+ * tagged file: where it started and how many bytes came. Nova's music (packs/PCSG00351/music.c) watches its archive. */
+int (*io_watch_open)(const char *host_path);
+void (*io_watch_read)(int tag, uint64_t offset, int64_t bytes, uint32_t guest_buffer);   /* (and where in the game's memory they went) */
+static uint8_t watch_tag[4096];
 static void h_io_open(Cpu *c) {   /* (path, SCE_O_* flags, mode) -> fd */
 	/* the console's TTYs (the C library's stdin/stdout/stderr): the host's standard streams */
 	const char *gp = (char *)G(A0);
@@ -208,6 +215,7 @@ static void h_io_open(Cpu *c) {   /* (path, SCE_O_* flags, mode) -> fd */
 	if (mode == O_RDONLY) addcont_marker(gp, hp);
 	int fd = open(hp, mode, 0644), e = errno;
 	fprintf(stderr, "    open %s -> %s%s (fd %#x)\n", (char *)G(A0), hp, fd < 0 ? " (not found)" : "", fd < 0 ? 0 : (uint32_t)fd + 0x100);
+	if (fd >= 0 && fd < 4096) watch_tag[fd] = mode == O_RDONLY && io_watch_open ? (uint8_t)io_watch_open(hp) : 0;
 	RET(fd < 0 ? sce_err(e) : io_guest_fd(fd));
 }
 static int hfd(uint32_t fd) { const int h = fd >= 0x100 && fd < 0x100 + 4096 ? (int)(fd - 0x100) : -1; return h >= 0 && __atomic_load_n(&owned[h], __ATOMIC_ACQUIRE) ? h : -1; }
@@ -233,12 +241,20 @@ static uint64_t io_now_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTON
 /* (gfx_guest_replacing/replaced around every read: a render target the game freed and reused for what is read now must
  * not come down over it later -- gfx.h; Phantasy Star Nova's noisy UI atlas, 2026-11-18) */
 void gfx_guest_replacing(uint32_t addr, uint32_t len); void gfx_guest_replaced(uint32_t addr, uint32_t len);
-static void h_io_read(Cpu *c) { if (hfd(A0) < 0) { RET(SCE_EBADF); return; } uint64_t t0 = io_now_us(); gfx_guest_replacing(A1, A2); gwatch_write_begin(A1, A2); ssize_t n = read(hfd(A0), G(A1), A2); int e = errno; gwatch_write_end(A1, A2); if (n > 0) gfx_guest_replaced(A1, (uint32_t)n); io_read_note(n, io_now_us() - t0, 0); RET(n < 0 ? sce_err(e) : (uint32_t)n); }
+static void h_io_read(Cpu *c) {
+	if (hfd(A0) < 0) { RET(SCE_EBADF); return; }
+	const int h = hfd(A0), tag = watch_tag[h]; const off_t at = tag ? lseek(h, 0, SEEK_CUR) : 0;
+	uint64_t t0 = io_now_us(); gfx_guest_replacing(A1, A2); gwatch_write_begin(A1, A2); ssize_t n = read(h, G(A1), A2); int e = errno; gwatch_write_end(A1, A2); if (n > 0) gfx_guest_replaced(A1, (uint32_t)n); io_read_note(n, io_now_us() - t0, 0);
+	if (tag && n > 0 && at >= 0 && io_watch_read) io_watch_read(tag, (uint64_t)at, n, A1);
+	RET(n < 0 ? sce_err(e) : (uint32_t)n);
+}
 static void h_io_write(Cpu *c) { if (hfd(A0) < 0) { RET(SCE_EBADF); return; } gwatch_read_open(A1, A2); ssize_t n = write(hfd(A0), G(A1), A2); RET(n < 0 ? sce_err(errno) : (uint32_t)n); }
 static void h_io_pread(Cpu *c) {   /* (fd, buf, size, SceOff offset: 8-aligned, so on the stack) */
 	if (hfd(A0) < 0) { RET(SCE_EBADF); return; }   /* (a closed or unknown fd: the console's error, not the host C library's -1 -- fatal on Windows) */
 	uint64_t off = RD64(c->r[13]);
-	uint64_t t0 = io_now_us(); gfx_guest_replacing(A1, A2); gwatch_write_begin(A1, A2); ssize_t n = pread(hfd(A0), G(A1), A2, (off_t)off); int e = errno; gwatch_write_end(A1, A2); if (n > 0) gfx_guest_replaced(A1, (uint32_t)n); io_read_note(n, io_now_us() - t0, 0); RET(n < 0 ? sce_err(e) : (uint32_t)n);
+	uint64_t t0 = io_now_us(); gfx_guest_replacing(A1, A2); gwatch_write_begin(A1, A2); ssize_t n = pread(hfd(A0), G(A1), A2, (off_t)off); int e = errno; gwatch_write_end(A1, A2); if (n > 0) gfx_guest_replaced(A1, (uint32_t)n); io_read_note(n, io_now_us() - t0, 0);
+	if (watch_tag[hfd(A0)] && n > 0 && io_watch_read) io_watch_read(watch_tag[hfd(A0)], off, n, A1);
+	RET(n < 0 ? sce_err(e) : (uint32_t)n);
 }
 static void h_io_pwrite(Cpu *c) { if (hfd(A0) < 0) { RET(SCE_EBADF); return; } gwatch_read_open(A1, A2); ssize_t n = pwrite(hfd(A0), G(A1), A2, (off_t)RD64(c->r[13])); RET(n < 0 ? sce_err(errno) : (uint32_t)n); }   /* as pread */
 static void h_io_lseek(Cpu *c) {   /* (fd, SceOff offset in r2:r3, whence on the stack) -> SceOff */

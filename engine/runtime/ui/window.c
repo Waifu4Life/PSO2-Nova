@@ -1,4 +1,4 @@
-/* Modified for PSO2-Nova on 2026-12-10 and 2026-12-11 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
+/* Modified for PSO2-Nova on 2026-12-10, 2026-12-11 and 2026-12-12 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /*
  * The host window (SDL3): shows presented frames and turns keyboard and gamepad input into the
  * Vita's controller state. SDL wants the process's main thread, so in windowed mode the game runs
@@ -149,7 +149,22 @@ void window_tilt_tick(int kind) { tilt_kind = kind; __atomic_store_n(&tilt_tick_
  *   Item Cursor Activation: the PS TV's R2, held while its input is: uses the highlighted item (tested 12-11).
  *   (A Re-center Camera action was tried and removed, 12-12: Nova re-centres only through the player's own Toggle Lock-On.) */
 enum { A_LU, A_LD, A_LL, A_LR, A_RU, A_RD, A_RL, A_RR, A_CROSS, A_CIRCLE, A_SQUARE, A_TRIANGLE, A_L, A_R, A_START, A_SELECT,
-       A_DU, A_DD, A_DL, A_DR, A_VITA_N, A_TPS = A_VITA_N, A_ICL, A_ICUSE, A_MAP, A_MACRO, A_N };
+       A_DU, A_DD, A_DL, A_DR, A_VITA_N, A_TPS = A_VITA_N, A_ICL, A_ICUSE, A_MAP, A_ZIN, A_ZOUT, A_MUSIC, A_MACRO, A_N };
+/* Camera Zoom In / Out (12-12): the field camera's distance, a multiplier of the game's own (settings "cam_distance",
+ * 0.5..2.5), changed smoothly while held -- Page Up / Page Down, and on a controller the Item Slot Macro Button held with
+ * the right stick up / down (that stick's up and down then don't reach the game). packs/PCSG00351/hooks.c
+ * psn_cam_distance applies it. */
+#define CAM_DIST_MIN 0.5f
+#define CAM_DIST_MAX 2.5f
+static float cam_dist = -1;
+float window_cam_distance(void) {
+	if (cam_dist < 0) { float v = (float)settings_float("cam_distance", 1.0); cam_dist = v < CAM_DIST_MIN ? CAM_DIST_MIN : v > CAM_DIST_MAX ? CAM_DIST_MAX : v; }
+	return cam_dist;
+}
+void window_cam_distance_set(float v, int save) {
+	cam_dist = v < CAM_DIST_MIN ? CAM_DIST_MIN : v > CAM_DIST_MAX ? CAM_DIST_MAX : v;
+	if (save) { settings_set_float("cam_distance", cam_dist); settings_save(); }
+}
 /* Map Zoom (12-12): a touch on the map, held while its input is (window_slot_pos's slot 10: the game says where). */
 enum { SLOT_MAP = 10 };
 /* Item Slot Macro Button (12-12, the controller only, last in acts: the Controls page shows it under the slot keys' row):
@@ -191,6 +206,8 @@ static const Act acts[A_N] = {
 	{"icl", "Item Cursor Left", "G", "dleft", 0},
 	{"icuse", "Item Cursor Activation", "H", "lb", PAD_R2},
 	{"map", "Map Zoom", "M", "none", 0},
+	{"zin", "Camera Zoom In", "PageUp", "none", 0}, {"zout", "Camera Zoom Out", "PageDown", "none", 0},
+	{"music", "Your Music On / Off", "N", "none", 0},
 	{"macro", "Item Slot Macro Button", "none", "lstick", 0},
 };
 typedef struct { int type, code; } KSrc;   /* type 0 none, 1 a key (code: SDL_Keycode), 2 a mouse button (code: SDL_BUTTON_*) */
@@ -220,6 +237,10 @@ static void slot_release(void) { slot_holding = 0; }
 static SDL_Keycode slot_hold_key;   /* the slot key holding the touch (0: none) */
 static int slot_hold_act = -1;      /* the action whose controller button holds it, through the macro button (-1: none) */
 static int map_held;                /* Map Zoom's input holds it */
+/* Map Zoom held (MAP_BIG_NS or longer) makes Nova's map full screen, and only a touch on it puts it back (12-12): the next
+ * press then taps the middle of the screen instead, once. A touch of the mouse in between (it put the map back) forgets it. */
+#define MAP_BIG_NS 400000000ull
+static uint64_t map_down_ns; static int map_big;
 /* The item highlight (Phantasy Star Nova: packs/PCSG00351/hooks.c psn_cursor_pad asks window_item_cursor_held for the PS TV's
  * L2). Tested 12-11: each L2 press steps the highlight one slot left, whatever the D-pad holds, round the Subpalette's 10
  * slots; nine presses end one slot right. The steps go as fast as the game reads its pad: pressed on one read, let go on
@@ -258,8 +279,15 @@ static void kb_reload(void) {   /* the bindings from settings (at start, and whe
 		if (i == A_MACRO || !kb_parse(settings_str(key, acts[i].kdef, b, sizeof b), &kb_src[i])) kb_parse(acts[i].kdef, &kb_src[i]);
 		snprintf(key, sizeof key, "pad_%s", acts[i].id);
 		int p = pad_parse(settings_str(key, acts[i].pdef, b, sizeof b)); pad_src[i] = p >= 0 ? p : pad_parse(acts[i].pdef);
+		if (i == A_ZIN || i == A_ZOUT || i == A_MUSIC) pad_src[i] = 0;   /* (the controller's are fixed: Macro + Right Stick Up / Down, Macro + Start) */
 	}
 }
+/* 1: action i has no controller input of its own to change (the Controls page shows "--") */
+int window_bind_pad_fixed(int i) { return i == A_ZIN || i == A_ZOUT || i == A_MUSIC; }
+/* Your Music On / Off (12-12): the game's music player when it has one (packs/PCSG00351/music.c), NULL otherwise */
+void (*window_music_toggle)(void);
+const char *(*window_music_status)(char *buf, int n);   /* (the F10 Game page's line about it) */
+void (*window_music_open_folder)(void);
 static int names_family(void) {
 	char b[16]; const char *s = settings_str("button_names", "", b, sizeof b);
 	if (!strcmp(s, "ps")) return 0; if (!strcmp(s, "xbox")) return 1; if (!strcmp(s, "nintendo")) return 2;
@@ -358,14 +386,16 @@ static void binds_apply(SDL_Gamepad *pad, int idle) {
 	const uint64_t t = SDL_GetTicksNS();
 	uint32_t b = 0;
 	static int need_release[A_N];   /* held as the menu (or a dialog) let go of the input -- Escape or Confirm closing it: not the game's until let go */
+	int macro_held;
 	{	/* the Item Slot Macro Button: while it is held, each controller button pressed is the game's no more (until let go)
 		 * and the Vita buttons in macro_slot_act tap their slot, as the 1-0 keys do */
 		static int down[A_N];
-		const int held = !idle && pad_value(pad, pad_src[A_MACRO]) > (act_on[A_MACRO] ? 0.3f : 0.45f);
+		const int held = macro_held = !idle && pad_value(pad, pad_src[A_MACRO]) > (act_on[A_MACRO] ? 0.3f : 0.45f);
 		for (int i = A_CROSS; i < A_N; i++) {
 			if (i == A_MACRO) continue;
 			const int p = held && pad_value(pad, pad_src[i]) > 0.45f;
 			if (p && !down[i]) for (int s = 0; s < 10; s++) if (macro_slot_act[s] == i && slot_tap(s)) { slot_hold_act = i; slot_hold_key = 0; }
+			if (p && !down[i] && i == A_START && window_music_toggle) window_music_toggle();   /* (Macro + Start: Your Music On / Off) */
 			if (p) need_release[i] = 1;
 			down[i] = p;
 		}
@@ -385,10 +415,16 @@ static void binds_apply(SDL_Gamepad *pad, int idle) {
 		if (on) b |= acts[i].bit;
 		if (on && !was) {   /* pressed */
 			if (i == A_ICL && window_item_cursor_offered) item_cursor_steps(1);
-			if (i == A_MAP && slot_tap(SLOT_MAP)) { slot_hold_act = -1; slot_hold_key = 0; map_held = 1; }
+			if (i == A_MUSIC && window_music_toggle) window_music_toggle();
+			if (i == A_MAP && map_big) {   /* the map is full screen: a tap in the middle puts it back */
+				map_big = 0; slot_hold_act = -1; slot_hold_key = 0; slot_holding = 0;
+				slot_tap_x = 960; slot_tap_y = 544; slot_tap_until = t + 100000000ull;
+				fprintf(stderr, "    map: full screen, tapped the middle\n");
+			} else if (i == A_MAP && slot_tap(SLOT_MAP)) { slot_hold_act = -1; slot_hold_key = 0; map_held = 1; map_down_ns = t; }
 		}
 	}
-	if (map_held && !act_on[A_MAP]) { map_held = 0; slot_release(); }
+	if (map_held && !act_on[A_MAP]) { map_held = 0; slot_release(); if (t - map_down_ns >= MAP_BIG_NS) map_big = 1; }
+	if (touch_down) map_big = 0;
 	if (!wheel_bit && (wheel_pending[0] || wheel_pending[1]) && t >= wheel_until + 60000000ull) {   /* the next notch's press, after a gap */
 		const int up = wheel_pending[1] > 0; wheel_pending[up]--; wheel_bit = up ? UP : DOWN; wheel_until = t + 100000000ull;
 	}
@@ -396,6 +432,23 @@ static void binds_apply(SDL_Gamepad *pad, int idle) {
 	b |= wheel_bit;
 	if (idle) { wheel_pending[0] = wheel_pending[1] = 0; wheel_bit = 0; }
 	buttons = b;
+	{	/* Camera Zoom: the keys (or buttons) bound to it, and the macro button with the right stick's up / down */
+		static uint64_t last; static int moving;
+		const float dt = last && t > last ? (float)((t - last) / 1e9) : 0; last = t;
+		float dir = act_val[A_ZOUT] - act_val[A_ZIN];
+		if (macro_held) {
+			const float up = pad_value(pad, P_RS_UP), dn = pad_value(pad, P_RS_DOWN);
+			if (up > 0.25f) dir -= up; if (dn > 0.25f) dir += dn;   /* (up: closer, as Page Up) */
+			act_val[A_RU] = act_val[A_RD] = 0;   /* the stick's up / down zooms, not pitches */
+		}
+		if (!idle && (dir > 0.05f || dir < -0.05f) && dt > 0 && dt < 0.25f) {
+			window_cam_distance_set(window_cam_distance() * expf(dir * 0.9f * dt), 0);   /* (0.9: about 2.5x a second at full tilt) */
+			moving = 1;
+		} else if (moving) {
+			moving = 0; window_cam_distance_set(window_cam_distance(), 1);
+			char msg[48]; snprintf(msg, sizeof msg, "Camera distance %.2fx", window_cam_distance()); overlay_toast(msg, 1.5);
+		}
+	}
 	float lx = act_val[A_LR] - act_val[A_LL], ly = act_val[A_LD] - act_val[A_LU], rx = act_val[A_RR] - act_val[A_RL], ry = act_val[A_RD] - act_val[A_RU];
 	if (fabsf(lx) >= 1 && fabsf(ly) >= 1) { lx *= 0.7071f; ly *= 0.7071f; }   /* (two keys at once: a diagonal, not past the rim) */
 	if (fabsf(rx) >= 1 && fabsf(ry) >= 1) { rx *= 0.7071f; ry *= 0.7071f; }

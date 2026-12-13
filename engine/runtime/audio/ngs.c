@@ -1,3 +1,4 @@
+/* Modified for PSO2-Nova on 2026-12-12 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /*
  * SceNgs (the Vita's audio voice engine) on the host. On the console the kernel module drives the
  * audio DSP (the codec engine), so NGS can't be recompiled; this implements what the DSP does
@@ -853,6 +854,10 @@ static int fetch_at9(Voice *v, uint32_t pp, float rate, float *l, float *r) {
 	v->pcm_pos++; v->samples_gen += (uint32_t)v->at9_ch;   /* source samples, all channels (h_voice_state) */
 	return 1;
 }
+/* PSO2-Nova (2026-12-12): a game's say over its ATRAC9 voices -- asked each granule with the voice and the guest address of
+ * the buffer it plays from, it returns how loud that voice is (1 as is, 0 silent). Nova's music (packs/PCSG00351/music.c)
+ * knows which of its music tracks was read where, so it can tell which voice plays which track, and silence some. */
+float (*ngs_at9_gain)(int voice, uint32_t data);
 static void render_at9(Voice *v, float *out) {
 	uint32_t pp = v->params[0], cfg = RD32(pp + A_CONFIG);
 	uint8_t b[4] = {cfg & 0xff, cfg >> 8 & 0xff, cfg >> 16 & 0xff, cfg >> 24};
@@ -874,6 +879,11 @@ static void render_at9(Voice *v, float *out) {
 	if (!(scal > 0)) scal = 1;
 	double step = freq * scal / sample_rate;
 	rs_init();
+	static float vgain[512];   /* (each voice's gain as last heard: a change glides over one granule, no click) */
+	const int vi = VIDX(v) & 511; float g0 = vgain[vi], g1 = 1.0f;
+	if (ngs_at9_gain && v->buffer <= 3) g1 = ngs_at9_gain(VIDX(v), RD32(pp + A_BUF(v->buffer)));
+	if (!ngs_at9_gain || v->samples_gen == 0) g0 = g1;   /* (a voice just started: at its gain from the first sample) */
+	vgain[vi] = g1;
 	for (uint32_t f = 0; f < granularity; f++) {
 		while (v->frac >= 1.0) {   /* past the newest source sample: the next one */
 			float l, r; int st = fetch_at9(v, pp, freq * scal, &l, &r);
@@ -882,7 +892,8 @@ static void render_at9(Voice *v, float *out) {
 			rs_push(v, l, r); v->frac -= 1.0;
 		}
 		float l, r; rs_read(v, step, &l, &r);
-		out[2 * f] += l; out[2 * f + 1] += r;
+		const float g = g0 + (g1 - g0) * (float)(f + 1) / (float)granularity;
+		out[2 * f] += l * g; out[2 * f + 1] += r * g;
 		v->frac += step;
 	}
 }

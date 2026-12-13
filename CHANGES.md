@@ -24,6 +24,32 @@ Based on Phantasy Star Nova Recomp 0.1.0 Beta 4. Each changed source file has a 
 - **Nintendo button icons:** the game's button pictures (menus, prompts, battle palettes) could already be PlayStation or
   Xbox; a Nintendo controller now gets its own: A right, B bottom, Y left, X top, L / R / ZL / ZR, LS / RS. New F10
   Controls row **In-Game Button Icons** (Auto, PlayStation, Xbox, Nintendo). (`buttons.c`, `overlay.cpp`)
+- **Camera distance and field of view:** new Controls actions **Camera Zoom In / Out** (Page Up / Page Down; on a
+  controller, always the Item Slot Macro Button held with the right stick up / down, shown as "--" on the Controls page) move the field camera closer or further
+  (0.5× to 2.5×, kept in settings). F10 shows **Camera distance** and **Field of view** sliders for Nova. New hooks
+  `psn_cam_distance` and `psn_cam_fov` change only the values the camera code loads, never the game's own.
+  (`hooks.c`, `pack.toml`: needs a full recompile; `window.c`, `overlay.cpp`, `hooks.h`)
+- **Your Music:** your own songs during quests, where Nova plays nothing outside its battles. Put MP3, FLAC, M4A / AAC,
+  WAV or WMA files in the `Music` folder beside the game. **Random** plays them all shuffled; **Per quest** plays a
+  quest's own folder, `Music\Quests\<quest number>` (six digits, `010010 First Landing Battle`, so the story's quests
+  sort ahead of the Danger quests'); an empty one plays the songs outside `Quests`, or every song when there are none
+  there. Your songs play on
+  through the quest's fights: the game's battle music is silenced, except for the fights F10 says to keep (**With
+  bosses**, the default: the bosses and Gigantes; **Every battle** keeps them all). Your songs start at 20% volume. Any other music
+  of the game's (the camp, a kept battle, the results, cutscenes, movies) fades your songs out while it sounds; they
+  come back where they stopped the moment it ends. The game's files are never changed: the engine reads the archive's
+  file list and its music bank (`BGM.acb`: 46 named ATRAC9 tracks) from your copy, sees which track each read of the
+  music goes to and keeps its bytes (the game copies its music before playing it), and the ATRAC9 player then knows
+  which track every voice is playing by matching those bytes. New Controls
+  action **Your Music On / Off** (N; on a controller, the Item Slot Macro Button with Start), which also gives the game
+  its battle music back. F10's Game page: on / off, Random / Per quest, the game's battle music, volume, what is
+  playing, and a button that opens the folder. Windows' own Media Foundation decodes the songs.
+  `localization/make_music_folders.py` makes the quest folders with their English titles.
+  (`packs/PCSG00351/music.c`, `music_mf.c`, `music_dec.h`; `io.c`: a read watch for a game's own files; `ngs.c`: a
+  game's say over each ATRAC9 voice's volume; `window.c`, `overlay.cpp`, `pack.toml`; `runtime/build.py`: links Media
+  Foundation)
+- **Map Zoom closes the full-screen map:** holding Map Zoom makes the map full screen, and only a touch put it back. After
+  such a hold, the next press taps the middle of the screen instead, which puts the map back. (`window.c`)
 - **English text drawn cleanly:** the game draws each piece of a message as four black outline copies and then the white
   copy, one piece after another. The English patch cuts its text into pieces wherever they fall, splitting letters, so
   each piece's outline landed on the white edge of the piece before it: the "g" of "Regarding" cut, the "k" of "took"
