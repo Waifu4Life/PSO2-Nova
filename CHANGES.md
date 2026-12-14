@@ -29,6 +29,10 @@ Based on Phantasy Star Nova Recomp 0.1.0 Beta 4. Each changed source file has a 
   (0.5× to 2.5×, kept in settings). F10 shows **Camera distance** and **Field of view** sliders for Nova. New hooks
   `psn_cam_distance` and `psn_cam_fov` change only the values the camera code loads, never the game's own.
   (`hooks.c`, `pack.toml`: needs a full recompile; `window.c`, `overlay.cpp`, `hooks.h`)
+- **Cold Sleep crew names in English:** the crew woken from Cold Sleep kept their Japanese names: the English build
+  translated only the story cast's rows of `NpcBaseParameter.csv` (`key50..`). It now translates every row, and
+  `names.json` has the 323 crew names (romanized here; no official English exists for most). (`build_text.py`,
+  `names.json`)
 - **Your Music:** your own songs during quests, where Nova plays nothing outside its battles. Put MP3, FLAC, M4A / AAC,
   WAV or WMA files in the `Music` folder beside the game. **Random** plays them all shuffled; **Per quest** plays a
   quest's own folder, `Music\Quests\<quest number>` (six digits, `010010 First Landing Battle`, so the story's quests

@@ -1,3 +1,4 @@
+# Modified for PSO2-Nova on 2026-12-14 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md.
 """Build the English text and UI archive from your own copy of the game's CPK archives."""
 
 import argparse
@@ -96,8 +97,10 @@ def build_messages(archives, font, fallback_font, stats=None):
 def build_name_tables(patch):
     names = recipe('names')
     replacements = {}
+    # NpcBaseParameter.csv: every NPC's row, the story cast (key50..) and the Cold Sleep crew (key51.. to key60..) alike --
+    # the crew's names showed in Japanese with only key50 (PSO2-Nova 2026-12-14)
     for filename, prefix, column in (('uireferenceparameter.csv', 'StringFix_Name', 4),
-                                     ('NpcBaseParameter.csv', 'key50', 26)):
+                                     ('NpcBaseParameter.csv', 'key', 26)):
         text = patch.read(filename).decode('cp932')
         newline = '\r\n' if '\r\n' in text else '\n'
         rows = []
