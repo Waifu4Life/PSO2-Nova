@@ -1,4 +1,4 @@
-/* Modified for PSO2-Nova on 2026-12-10, 2026-12-11 and 2026-12-12 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
+/* Modified for PSO2-Nova on 2026-12-10, 2026-12-11, 2026-12-12 and 2026-12-14 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /*
  * The in-game overlay: the one C++ translation unit in this project, so Dear ImGui
  * (third_party/imgui/) stays out of every other file. overlay.h is the plain-C contract the rest of
@@ -1362,8 +1362,16 @@ static int g_sd_seq = -1, g_sd_sel; static bool g_sd_armed;
 /* A local confirmation stays on the same guest list step. */
 static int g_sd_delete_id = -1;
 static bool g_sd_delete_accept;
+/* My Sets (PSO2-Nova 2026-12-14): asked for by the Equipment menu's hook (the game's thread), shown here. g_ms_hold: the
+ * pop-up has closed but the button that closed it is still down -- input stays here until it's let go, so the game
+ * never sees that press (a Back would leave the Equipment menu too). */
+static std::atomic<bool> g_ms_req, g_ms_open, g_ms_hold;
+static const OverlayMySets *g_ms_ops;
+extern "C" void overlay_mysets_open(const OverlayMySets *ops) { g_ms_ops = ops; g_ms_req = true; }
+extern "C" int overlay_mysets_showing(void) { return g_ms_req || g_ms_open || g_ms_hold; }
 int overlay_dialog_active(void) {
 	if (!g_ctx || !g_has_window) return 0;
+	if (g_ms_req || g_ms_open || g_ms_hold) return 1;
 	if (ime_active()) return 1;
 	SaveDlgView v; const int k = savedlg_view(&v); savedlg_release();
 	return k == SAVEDLG_LIST || k == SAVEDLG_YESNO;
@@ -1565,6 +1573,189 @@ static void save_card_text(const SaveDlgRow &row, bool english, std::string &nam
 	name = progress.substr(0, player);
 	progress = progress.substr(player + 1, level - player - 1) + "  ·  Lv. " +
 		progress.substr(level + 2, time - level - 2) + "  ·  " + progress.substr(time + 1);
+}
+
+/* My Sets: six sets, each with Save, Load (only when the pack says the set can be), Rename and Delete (the pack's calls).
+ * Delete takes a second press within four seconds; anything else pressed meanwhile calls it off. Rename types in the row
+ * itself: Enter or a click elsewhere keeps the name, Escape doesn't, and an empty name is the set's number again.
+ * The pad or keys: up / down pick a row, left / right a button; Close is the last row. */
+static struct {
+	int row, col; bool armed; char msg[256];
+	int del; double del_at;       /* the set whose Delete was pressed once (-1: none), and when */
+	int ren; bool ren_focused;    /* the set being renamed (-1: none) */
+	NameEditor ed;
+} g_ms;
+static void mysets_reset() { g_ms.row = g_ms.col = 0; g_ms.armed = false; g_ms.msg[0] = 0; g_ms.del = g_ms.ren = -1; }
+static bool mysets_delete_button(const char *label, float width, bool on, bool asked) {
+	const float tint = asked ? 0.30f : on ? 0.20f : 0.0f;
+	if (tint > 0) {
+		ImGui::PushStyleColor(ImGuiCol_Button, ui::with_alpha(ui::error, tint));
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::with_alpha(ui::error, tint + 0.08f));
+		ImGui::PushStyleColor(ImGuiCol_ButtonActive, ui::with_alpha(ui::error, tint + 0.15f));
+	}
+	ImGui::PushStyleColor(ImGuiCol_Text, ui::error);
+	ImGui::PushStyleColor(ImGuiCol_Border, ui::error);
+	ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, on ? 1.5f : 0.0f);
+	const bool hit = ImGui::Button(label, ImVec2(width, 0));
+	ImGui::PopStyleVar();
+	ImGui::PopStyleColor(tint > 0 ? 5 : 2);
+	return hit;
+}
+static void build_mysets(float w, float hgt) {
+	static const ImGuiKey K_LEFT[] = {ImGuiKey_LeftArrow, ImGuiKey_A, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft};
+	static const ImGuiKey K_RIGHT[] = {ImGuiKey_RightArrow, ImGuiKey_D, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight};
+	enum { SAVE, LOAD, RENAME, REMOVE, COLS };
+	auto &m = g_ms;
+	if (g_ms_req.exchange(false) && !g_ms_open) { g_ms_open = true; mysets_reset(); }
+	const bool circle = pad_circle_confirms();
+	const auto ok_down = [&] { return circle ? keys_down(K_OK_CIRCLE) : keys_down(K_OK); };
+	const auto back_down = [&] { return circle ? keys_down(K_BACK_CIRCLE) : keys_down(K_BACK); };
+	/* (at most half a second: in the first tests the hold never ended -- a key ImGui still counted as down -- and
+	 * the game behind got no input at all) */
+	static double hold_until;
+	if (g_ms_hold && ((!ok_down() && !back_down()) || ImGui::GetTime() > hold_until)) {
+		g_ms_hold = false;
+		fprintf(stderr, "    my sets: input back to the game\n");
+	}
+	if (!g_ms_open || !g_ms_ops) return;
+	if (!m.armed && !ok_down() && !back_down()) m.armed = true;   /* (the press that opened it answers nothing) */
+
+	char name[6][96], line[6][96]; int state[6];
+	for (int i = 0; i < 6; i++) { name[i][0] = line[i][0] = 0; state[i] = g_ms_ops->describe(i, name[i], sizeof name[i], line[i], sizeof line[i]); }
+	const auto can = [&](int r, int c) { return r == 6 || c == SAVE || (c == LOAD ? state[r] == 1 : state[r] != 0); };
+
+	const bool typing = m.ren >= 0;   /* (the keys are the name's) */
+	const bool keys = m.armed && !typing;
+	const bool ok = keys && (circle ? keys_pressed(K_OK_CIRCLE, false) : keys_pressed(K_OK, false));
+	bool back = keys && (circle ? keys_pressed(K_BACK_CIRCLE, false) : keys_pressed(K_BACK, false));
+	const double now = ImGui::GetTime();
+	if (keys) {
+		const int r0 = m.row, c0 = m.col;
+		if (keys_pressed(K_UP) && m.row > 0) m.row--;
+		if (keys_pressed(K_DOWN) && m.row < 6) m.row++;
+		if (m.row != r0 && !can(m.row, m.col)) m.col = SAVE;
+		const int step = keys_pressed(K_RIGHT) ? 1 : keys_pressed(K_LEFT) ? -1 : 0;
+		if (step && m.row < 6) for (int c = m.col + step; c >= 0 && c < COLS; c += step) if (can(m.row, c)) { m.col = c; break; }
+		if (m.row != r0 || m.col != c0) m.del = -1;
+	}
+	if (m.row < 6 && !can(m.row, m.col)) m.col = SAVE;
+	if (m.del >= 0 && back) { m.del = -1; m.msg[0] = 0; back = false; m.armed = false; }
+	if (m.del >= 0 && now - m.del_at > 4.0) { m.del = -1; m.msg[0] = 0; }
+
+	const float s = panel_scale(w, hgt);
+	const PanelStyle style(s);
+	ImGui::SetNextWindowPos(ImVec2(w * 0.5f, hgt * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(ImVec2(fminf(w - 24, 680 * s), 0), ImGuiCond_Always);
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2(w, hgt), ui::u32(ui::bg, 0.54f));
+	ImGui::Begin("##mysets", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+	ui::heading("My Sets", 23 * s);
+	ImGui::Separator();
+	const float pad = 2 * ImGui::GetStyle().FramePadding.x, gap = 6 * s;
+	const auto wide = [&](const char *t) { return ImGui::CalcTextSize(t).x + pad; };
+	const float width[COLS] = {wide("Save"), wide("Load"), wide("Rename"), fmaxf(wide("Delete"), wide("Sure?"))};
+	const float left = ImGui::GetCursorPosX(), bar = ImGui::GetContentRegionMax().x - (width[0] + width[1] + width[2] + width[3] + 3 * gap);
+	const float row_h = 36 * s, btn_h = ImGui::GetFrameHeight();
+	const auto button = [&](const char *label, int r, int c, float bw) {
+		const bool on = can(r, c) && !typing, here = on && m.row == r && m.col == c;
+		ImGui::BeginDisabled(!on);
+		const bool hit = c == REMOVE && r < 6 ? mysets_delete_button(label, bw, here, m.del == r)
+			: here ? ui::primary_button(label, ImVec2(bw, 0)) : ImGui::Button(label, ImVec2(bw, 0));
+		ImGui::EndDisabled();
+		return on && (hit || (ok && here));
+	};
+	for (int i = 0; i < 6; i++) {
+		ImGui::PushID(i);
+		const float y = ImGui::GetCursorPosY(), by = y + (row_h - btn_h) / 2, room = bar - left - 12 * s;
+		char label[128];
+		if (name[i][0]) snprintf(label, sizeof label, "%s", name[i]); else snprintf(label, sizeof label, "Set %d", i + 1);
+		if (m.ren == i) {
+			ImGui::SetCursorPos(ImVec2(left, by));
+			if (m.armed && !m.ren_focused) { ImGui::SetKeyboardFocusHere(); m.ren_focused = true; }   /* (once the button that opened it is let go) */
+			ImGui::SetNextItemWidth(room);
+			char hint[16]; snprintf(hint, sizeof hint, "Set %d", i + 1);
+			bool keep = ImGui::InputTextWithHint("##name", hint, m.ed.text, sizeof m.ed.text, ImGuiInputTextFlags_EnterReturnsTrue |
+				ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_CallbackEdit, name_edited, &m.ed) && m.ren_focused;
+			const bool drop = m.armed && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(pad_back_key(), false));
+			keep |= ImGui::IsItemDeactivated() || (m.armed && ImGui::IsKeyPressed(pad_ok_key(), false));
+			ImGui::SetCursorPos(ImVec2(bar + width[0] + width[1] + 2 * gap, by));
+			keep |= ui::primary_button("OK", ImVec2(width[2], 0));
+			if (drop || keep) {
+				if (drop) m.msg[0] = 0; else g_ms_ops->set_name(i, m.ed.text, m.msg, sizeof m.msg);
+				m.ren = -1; m.armed = false;
+			}
+		} else {
+			const ImVec2 at = ImGui::GetCursorScreenPos();
+			ImGui::PushClipRect(at, ImVec2(at.x + room, at.y + row_h + 2 * s), true);
+			ImGui::TextUnformatted(label);
+			ImGui::SetCursorPos(ImVec2(left, y + 19 * s));
+			ImGui::PushFont(nullptr, 12.5f * s);
+			ImGui::TextDisabled("%s", state[i] ? line[i] : "empty");
+			ImGui::PopFont();
+			ImGui::PopClipRect();
+			float x = bar;
+			ImGui::SetCursorPos(ImVec2(x, by)); x += width[0] + gap;
+			if (button("Save", i, SAVE, width[0])) { m.del = -1; m.row = i; m.col = SAVE; g_ms_ops->save(i, m.msg, sizeof m.msg); m.armed = false; }
+			ImGui::SetCursorPos(ImVec2(x, by)); x += width[1] + gap;
+			if (button("Load", i, LOAD, width[1])) { m.del = -1; m.row = i; m.col = LOAD; g_ms_ops->load(i, m.msg, sizeof m.msg); m.armed = false; }
+			ImGui::SetCursorPos(ImVec2(x, by)); x += width[2] + gap;
+			if (button("Rename", i, RENAME, width[2])) {
+				m.del = -1; m.row = i; m.col = RENAME; m.ren = i; m.ren_focused = false; m.armed = false;
+				m.ed = NameEditor{}; m.ed.limit = 28;
+				snprintf(m.ed.text, sizeof m.ed.text, "%s", name[i]); m.ed.accepted = m.ed.text;
+				snprintf(m.msg, sizeof m.msg, "Type a name, then Enter. Escape keeps the old one.");
+			}
+			ImGui::SetCursorPos(ImVec2(x, by));
+			if (button(m.del == i ? "Sure?###delete" : "Delete###delete", i, REMOVE, width[3])) {
+				m.row = i; m.col = REMOVE; m.armed = false;
+				if (m.del != i) { m.del = i; m.del_at = now; snprintf(m.msg, sizeof m.msg, "Press Delete again to delete %s.", label); }
+				else if (now - m.del_at > 0.35) { m.del = -1; m.col = SAVE; g_ms_ops->erase(i, m.msg, sizeof m.msg); }   /* (a double click isn't a second thought) */
+			}
+		}
+		ImGui::SetCursorPos(ImVec2(left, y));
+		ImGui::Dummy(ImVec2(1, row_h));
+		ImGui::PopID();
+	}
+	ImGui::Separator();
+	ui::muted_wrapped("A set keeps your six weapon slots, with their Photon Arts and techniques, and your shield. "
+	                  "To load it, carry all of its weapons and its shield with you.");
+	ImGui::TextWrapped("%s", m.msg[0] ? m.msg : " ");   /* (its line is always there: the buttons don't move under the pointer) */
+	ImGui::Spacing();
+	bool close = button("Close", 6, m.col, 0);
+	close |= back;
+	if (close) {
+		const bool by_key = ok || back;   /* (a mouse click leaves no button down that the game could take) */
+		g_ms_open = false; g_ms_hold = by_key; hold_until = ImGui::GetTime() + 0.5;
+		fprintf(stderr, "    my sets: pop-up closed (%s)\n", by_key ? "key" : "mouse");
+		if (!by_key) fprintf(stderr, "    my sets: input back to the game\n");
+	}
+	ImGui::End();
+}
+/* RECOMP_OVERLAY_DUMP_UI=mysets: the pop-up with example sets, one asking about Delete and one being renamed */
+static int mysets_demo_describe(int i, char *name, size_t nn, char *line, size_t n) {
+	static const char *const names[6] = {"", "Boss fights", "WWWWWWWWWWWWWWWWWWWWWWWWWWWW", "Ice Force", "", ""};
+	static const char *const lines[6] = {"saved 14 Dec 21:33", "saved 14 Dec 21:40", "saved 14 Dec 21:45  \xc2\xb7  missing 6 weapons and shield", "saved 14 Dec 21:52", "", ""};
+	snprintf(name, nn, "%s", names[i]); snprintf(line, n, "%s", lines[i]);
+	return i == 2 ? 2 : i < 4;
+}
+static void build_mysets_demo(void) {
+	static const OverlayMySets demo = {mysets_demo_describe, nullptr, nullptr, nullptr, nullptr};
+	const OverlayMySets *was = g_ms_ops;
+	static int frame;
+	if (!frame++) { mysets_reset(); g_ms.row = 1; g_ms.col = 3; }
+	g_ms.del = 1; g_ms.del_at = ImGui::GetTime(); snprintf(g_ms.msg, sizeof g_ms.msg, "Press Delete again to delete Boss fights.");
+	g_ms_ops = &demo; g_ms_open = true;
+	build_mysets(ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y);
+	g_ms_ops = was; g_ms_open = false;
+}
+static void build_mysets_demo_rename(void) {
+	static const OverlayMySets demo = {mysets_demo_describe, nullptr, nullptr, nullptr, nullptr};
+	const OverlayMySets *was = g_ms_ops;
+	static int frame;
+	if (!frame++) { mysets_reset(); g_ms.row = 3; g_ms.col = 2; g_ms.ren = 3; g_ms.ren_focused = true; g_ms.ed = NameEditor{}; g_ms.ed.limit = 28;
+		snprintf(g_ms.ed.text, sizeof g_ms.ed.text, "Ice Force"); snprintf(g_ms.msg, sizeof g_ms.msg, "Type a name, then Enter. Escape keeps the old one."); }
+	g_ms_ops = &demo; g_ms_open = true;
+	build_mysets(ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y);
+	g_ms_ops = was; g_ms_open = false;
 }
 
 static void build_save_dialog(float w, float hgt) {
@@ -1831,6 +2022,7 @@ static void build_closed(void) {
 	if (g_has_window) {
 		build_save_dialog(w, hgt);
 		build_name_editor(w, hgt);
+		build_mysets(w, hgt);
 	}
 	if (g_paused && !g_intro) build_pause_banner(w, hgt);
 	toasts_take(t);
@@ -2244,6 +2436,7 @@ void overlay_render_forced(SDL_GPUDevice *device, SDL_GPUTexture *target, uint32
 	}
 	if (!strcmp(ui, "quit")) { for (int i = 0; i < 3; i++) forced_frame(device, target, w, h, i == 2, build_quit); return; }   /* (the quit card) */
 	if (!strcmp(ui, "layout")) { for (int i = 0; i < 3; i++) forced_frame(device, target, w, h, i == 2, build_layout); return; }   /* (the layout card: RECOMP_GAME_NAME names the game) */
+	if (!strncmp(ui, "mysets", 6)) { for (int i = 0; i < 4; i++) forced_frame(device, target, w, h, i == 3, ui[6] ? build_mysets_demo_rename : build_mysets_demo); return; }   /* (My Sets, example sets) */
 	if (!strcmp(ui, "prep")) { g_prep_demo[0] = 1240; g_prep_demo[1] = 5837; g_prep_demo[2] = 372; for (int i = 0; i < 3; i++) forced_frame(device, target, w, h, i == 2, build_prep); g_prep_demo[0] = -1; return; }   /* (the shader prep card, example numbers) */
 	if (!strncmp(ui, "intro", 5)) {   /* "intro", "intro:pad", "intro:touch": the touch card with that device highlighted; "@<seconds>" after it, that moment of its loop */
 		const char *at = strchr(ui, '@');

@@ -17,6 +17,7 @@ sys.path.insert(0, str(RECIPES))
 import apply_spec
 import cpk_build
 import font_fit
+import lua51
 import rmdwrite
 from center_dialogue_names import patch as center_dialogue_names
 from cpk import Cpk, read_entry
@@ -113,6 +114,39 @@ def build_name_tables(patch):
     return replacements
 
 
+MYSETS_MESSAGE = 40001   # an unused message of the game's ("dummy 1"), its English text "My Sets" (messages.json)
+
+
+def build_menus(patch):
+    """PSO2-Nova (2026-12-14): widgetequip.lua, the Equipment menu's layout, gets a fifth entry in its top list (EquipTop):
+    My Sets, which the game itself ignores and hooks.c's psn_mysets_menu answers with the My Sets pop-up"""
+    raw = patch.read('widgetequip.lua')
+    lua51.roundtrip(raw)
+    f = lua51.load(raw)
+    last = next(pc for pc, i in enumerate(f.code)
+                if lua51.fields(i)[0] == 'GETGLOBAL' and f.k[lua51.fields(i)[4]] == b'SYSTEM_EQIUP_SUB_PALLET')
+    setlist = next(pc for pc in range(last, len(f.code)) if lua51.fields(f.code[pc])[0] == 'SETLIST')
+    _, lst, count, block, _ = lua51.fields(f.code[setlist])
+    if count != 4 or block != 1:
+        raise ValueError('widgetequip.lua: the Equipment menu list is not the four entries this recipe expects')
+    new = next(pc for pc in range(setlist, -1, -1)
+               if lua51.fields(f.code[pc])[0] == 'NEWTABLE' and lua51.fields(f.code[pc])[1] == lst)
+    entry, temp = lst + 5, lst + 6
+    rk = {name: lua51.const(f, name) for name in ('MessageID', 'TextBoxName', 'TextBox_TitleName')}
+    if max(rk.values()) >= 256:
+        raise ValueError('widgetequip.lua: a constant is out of an instruction\'s reach')
+    f.code[new] = lua51.abc('NEWTABLE', lst, 5, lua51.fields(f.code[new])[3])
+    f.code[setlist] = lua51.abc('SETLIST', lst, 5, 1)
+    lua51.insert(f, setlist, [
+        lua51.abc('NEWTABLE', entry, 0, 2),
+        lua51.abx('LOADK', temp, lua51.const(f, float(MYSETS_MESSAGE))),
+        lua51.abc('SETTABLE', entry, 256 + rk['MessageID'], temp),
+        lua51.abc('SETTABLE', entry, 256 + rk['TextBoxName'], 256 + rk['TextBox_TitleName']),
+    ])
+    f.stack = max(f.stack, temp + 1)
+    return {'widgetequip.lua': lua51.dump(f)}
+
+
 def scale_label(label, font, factor):
     """a UI label's fixed size, chosen for Glenth, scaled like the text for another font, then stepped down while the
     text is wider or taller than its box (a font's line height relative to its size differs: Noto Sans ExtraCondensed
@@ -175,6 +209,7 @@ def build(base, patch, output, font, allow_missing=False):
             archives[region] = Archive(archive)
         replacements = build_messages(archives, font, fallback_font)
         replacements.update(build_name_tables(archives['patch']))
+        replacements.update(build_menus(archives['patch']))
         replacements.update(build_textures(archives, font, allow_missing))
         replacements['ui_field.crbpj'] = center_dialogue_names(archives['patch'].read('ui_field.crbpj'))
 

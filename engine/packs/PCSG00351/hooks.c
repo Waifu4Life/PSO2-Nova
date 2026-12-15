@@ -1,4 +1,4 @@
-/* Modified for PSO2-Nova on 2026-12-10, 2026-12-11 and 2026-12-12 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
+/* Modified for PSO2-Nova on 2026-12-10, 2026-12-11, 2026-12-12 and 2026-12-14 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /*
  * Phantasy Star Nova (PCSG00351): its hooks, built into this game alone (runtime/build.py RECOMP_PACK_SOURCES);
  * packs/PCSG00351/pack.toml's HOOKS= / IHOOKS= place them (1.05 addresses). What every game's hooks share is
@@ -224,6 +224,267 @@ void recomp_hook_psn_heap_full(Cpu *c) {
 }
 
 /*
+ * My Sets (PSO2-Nova 2026-12-14). The Equipment menu's top list (widgetequip.lua's EquipTop; the English overlay adds a
+ * fifth entry, "My Sets", message 40001) is answered by fn_814e4190: r1 = the list's event, +0x94 set when an entry was
+ * chosen, +0x20 its position. 0 opens WeaponSelect, 1 AttackPalletSlot, 2 ArmorSelect, 3 SubPalletSelect; any other
+ * position falls through and the game does nothing. psn_mysets_menu, at its entry, opens the My Sets pop-up for
+ * position 4 (overlay.cpp) and logs each choice.
+ */
+typedef struct {   /* overlay.h */
+	int (*describe)(int set, char *name, size_t nn, char *msg, size_t n);
+	void (*save)(int set, char *msg, size_t n);
+	void (*load)(int set, char *msg, size_t n);
+	void (*set_name)(int set, const char *name, char *msg, size_t n);
+	void (*erase)(int set, char *msg, size_t n);
+} OverlayMySets;
+void overlay_mysets_open(const OverlayMySets *ops);
+int overlay_mysets_showing(void);
+#include <time.h>
+uint32_t guest_call(Cpu *parent, uint32_t fn, uint32_t a0, uint32_t a1);   /* main.c (hle.h) */
+static uint32_t psn_mysets_menu_obj;   /* the Equipment menu whose My Sets entry was chosen, until the pop-up closes */
+#ifdef _WIN32
+#include <direct.h>
+#define psn_mkdir(p) _mkdir(p)
+#else
+#include <sys/stat.h>
+#define psn_mkdir(p) mkdir(p, 0755)
+#endif
+/*
+ * Where the equipment is (found by comparing the game's memory before and after each change, then by watching what
+ * writes it):
+ * - the player object *0x82493f9c: +0x458, six weapon slots of 0x28 bytes -- the weapon's kind (+0x00, +0x04), its own
+ *   number (+0x08; 0: empty), then its attack and three arts or techniques (+0x10..+0x1c, Pa.csv's ids: 306301 Samegid);
+ *   +0x6d4 the shield's number (the game calls it armor).
+ * - the save *0x82493eac: +0x30, everything the player carries, 200 entries of 0x2c bytes -- the number, then the kind as
+ *   four 16-bit words: category (1 a weapon, 5 a shield), class, 0, which one. +0x3a068 what is equipped: the shield's
+ *   number, then six slots of 0x2c bytes (+0x00 the weapon's number, +0x04/+0x0c/+0x14/+0x1c its arts).
+ * Writing those isn't equipping: the equip object *0x82493fc0 holds reference-counted items it makes itself. So Load
+ * writes what is equipped into the save's copy and runs the game's own routines: fn_81429e3e (no arguments), which equips
+ * the six slots from it as after loading a save, and fn_818f6c94(equip object), which the game runs next; then, for the
+ * shield, fn_812dc40c (no arguments), as the Shield page does once it has written the number (fn_812cc644).
+ * fn_81429e3e skips a weapon the player doesn't carry but still gives its arts to whatever is in the slot, and leaves the
+ * save's copy wrong: so a set loads only when all of it is carried (psn_set_missing), and otherwise nothing is touched.
+ * Costumes aren't items in this game, and the sub palettes hold item counts: neither is in a set.
+ * MySets/sets.bin: "NOVASET3", then six PsnSet (the test builds' "NOVASET1" and "NOVASET2" had shorter ones, read too:
+ * 256 bytes without the shield's kind, 272 without the name).
+ */
+#define PSN_PLAYER 0x82493f9cu
+#define PSN_SLOTS 0x458u
+#define PSN_SLOT 0x28u
+#define PSN_SLOTS_SIZE 0xf0u
+#define PSN_SHIELD 0x6d4u
+#define PSN_SAVE 0x82493eacu
+#define PSN_SAVE_ITEMS 0x30u
+#define PSN_SAVE_ITEM 0x2cu
+#define PSN_SAVE_GEAR 0x3a068u
+#define PSN_SAVE_SLOT 0x2cu
+#define PSN_EQUIP 0x82493fc0u
+#define PSN_OTHER_GEAR 0x82493fbcu   /* its +0x210 set: the game uses gear kept there instead of the save's */
+typedef struct { uint32_t used, shield; int64_t time; uint8_t slots[PSN_SLOTS_SIZE]; uint32_t shield_kind[2], spare[2]; char name[96]; } PsnSet;   /* (name: UTF-8; empty: "Set <n>") */
+static PsnSet psn_sets[6];
+static int psn_sets_loaded;
+static volatile int psn_set_pending = -1;   /* a set to load on the game's thread, */
+static PsnSet psn_set_loading;              /* as it was when Load was pressed */
+static void psn_sets_read(void) {
+	if (psn_sets_loaded) return;
+	psn_sets_loaded = 1;
+	FILE *f = fopen("MySets/sets.bin", "rb"); char magic[8];
+	if (!f) return;
+	int ok = fread(magic, 1, 8, f) == 8;
+	const size_t size = !ok ? 0 : !memcmp(magic, "NOVASET3", 8) ? sizeof(PsnSet) : !memcmp(magic, "NOVASET2", 8) ? 272 : !memcmp(magic, "NOVASET1", 8) ? 256 : 0;
+	ok = size != 0;
+	for (int i = 0; i < 6 && ok; i++) { ok = fread(&psn_sets[i], size, 1, f) == 1; psn_sets[i].name[sizeof psn_sets[i].name - 1] = 0; }
+	if (!ok) { memset(psn_sets, 0, sizeof psn_sets); fprintf(stderr, "    my sets: MySets/sets.bin isn't a sets file; starting empty\n"); }
+	fclose(f);
+}
+static int psn_sets_write(void) {
+	psn_mkdir("MySets");
+	FILE *f = fopen("MySets/sets.new", "wb");
+	if (!f) return 0;
+	const int ok = fwrite("NOVASET3", 1, 8, f) == 8 && fwrite(psn_sets, sizeof psn_sets, 1, f) == 1;
+	if (fclose(f) || !ok) return 0;
+	remove("MySets/sets.bin");
+	return rename("MySets/sets.new", "MySets/sets.bin") == 0;
+}
+static uint32_t psn_object(uint32_t global) {
+	const uint32_t p = RD32(global);
+	return p >= 0x10000000u && p < 0x80000000u ? p : 0;
+}
+static uint32_t psn_player(void) {
+	const uint32_t p = psn_object(PSN_PLAYER);
+	/* (a player object: its first slot's weapon type a small number) */
+	return p && RD32(p + PSN_SLOTS) < 64 ? p : 0;
+}
+/* the save's copy of what is equipped, only when it matches the player object right now: a wrong address is never written */
+static uint32_t psn_save_gear(uint32_t p) {
+	const uint32_t s = psn_object(PSN_SAVE), other = psn_object(PSN_OTHER_GEAR);
+	if (!p || !s || !other || RD8(other + 0x210)) return 0;
+	const uint32_t g = s + PSN_SAVE_GEAR;
+	if (RD32(g) != RD32(p + PSN_SHIELD)) return 0;
+	for (uint32_t k = 0; k < 6; k++) {
+		const uint32_t o = p + PSN_SLOTS + k * PSN_SLOT, c = g + 4 + k * PSN_SAVE_SLOT;
+		if (RD32(c) != RD32(o + 0x08) || RD32(c + 0x04) != RD32(o + 0x10) || RD32(c + 0x0c) != RD32(o + 0x14) ||
+		    RD32(c + 0x14) != RD32(o + 0x18) || RD32(c + 0x1c) != RD32(o + 0x1c)) return 0;
+	}
+	return g;
+}
+/* the carried item of that number: its kind as the player object has it (kind[0] its +0x00, kind[1] its +0x04) */
+static int psn_carried(uint32_t number, uint32_t kind[2]) {
+	const uint32_t s = psn_object(PSN_SAVE);
+	if (!s || !number) return 0;
+	for (uint32_t i = 0; i < 200; i++) {
+		const uint32_t e = s + PSN_SAVE_ITEMS + i * PSN_SAVE_ITEM;
+		if (RD32(e) != number) continue;
+		const uint32_t a = RD32(e + 4), b = RD32(e + 8);
+		kind[0] = b << 16 | b >> 16; kind[1] = a << 16 | a >> 16;
+		return 1;
+	}
+	return 0;
+}
+/* what of a set the player doesn't carry: the number of weapons (one in several slots counts once), and the shield */
+static int psn_set_missing(const PsnSet *s, int *shield) {
+	int weapons = 0; uint32_t had[6], kind[2];
+	for (int k = 0; k < 6; k++) {
+		uint32_t w[3]; memcpy(w, s->slots + k * PSN_SLOT, sizeof w);   /* (the kind's two words, the number) */
+		had[k] = w[2];
+		int again = !w[2];
+		for (int j = 0; j < k; j++) if (had[j] == w[2]) again = 1;
+		if (!again && !(psn_carried(w[2], kind) && kind[0] == w[0] && kind[1] == w[1])) weapons++;
+	}
+	*shield = 0;
+	if (s->shield) {
+		if (!psn_carried(s->shield, kind) || kind[1] >> 16 != 5) *shield = 1;
+		else if (s->shield_kind[1] && (kind[0] != s->shield_kind[0] || kind[1] != s->shield_kind[1])) *shield = 1;
+	}
+	return weapons;
+}
+static int psn_missing_text(const PsnSet *s, char *t, size_t n) {
+	int shield; const int w = psn_set_missing(s, &shield);
+	if (!w && !shield) return 0;
+	if (!w) snprintf(t, n, "shield");
+	else snprintf(t, n, "%d weapon%s%s", w, w == 1 ? "" : "s", shield ? " and shield" : "");
+	return 1;
+}
+static const char *psn_set_label(int i, char *t, size_t n) {   /* its own name, or "Set <n>" */
+	if (psn_sets[i].used && psn_sets[i].name[0]) snprintf(t, n, "%s", psn_sets[i].name); else snprintf(t, n, "Set %d", i + 1);
+	return t;
+}
+static int psn_set_describe(int i, char *name, size_t nn, char *msg, size_t n) {   /* 0: empty; 1: can be loaded; 2: some of it isn't carried */
+	psn_sets_read();
+	if (i < 0 || i >= 6 || !psn_sets[i].used) return 0;
+	snprintf(name, nn, "%s", psn_sets[i].name);
+	time_t at = (time_t)psn_sets[i].time; struct tm tm; char when[32] = "";
+#ifdef _WIN32
+	if (!localtime_s(&tm, &at)) strftime(when, sizeof when, "%d %b %H:%M", &tm);
+#else
+	if (localtime_r(&at, &tm)) strftime(when, sizeof when, "%d %b %H:%M", &tm);
+#endif
+	char t[48]; const int missing = psn_missing_text(&psn_sets[i], t, sizeof t);
+	snprintf(msg, n, "saved %s%s%s", when, missing ? "  \xc2\xb7  missing " : "", missing ? t : "");
+	return missing ? 2 : 1;
+}
+static void psn_set_save(int i, char *msg, size_t n) {
+	psn_sets_read();
+	const uint32_t p = psn_player();
+	if (!psn_save_gear(p)) { snprintf(msg, n, "Couldn't read your equipment; set %d not saved.", i + 1); return; }
+	PsnSet s = {0};
+	s.used = 1; s.shield = RD32(p + PSN_SHIELD); s.time = (int64_t)time(NULL);
+	memcpy(s.slots, G(p + PSN_SLOTS), PSN_SLOTS_SIZE);
+	if (s.shield) psn_carried(s.shield, s.shield_kind);
+	const PsnSet old = psn_sets[i];
+	if (old.used) memcpy(s.name, old.name, sizeof s.name);   /* (saving over a named set keeps its name) */
+	psn_sets[i] = s;
+	if (!psn_sets_write()) { psn_sets[i] = old; snprintf(msg, n, "Couldn't write MySets\\sets.bin."); return; }
+	char l[112]; snprintf(msg, n, "%s saved.", psn_set_label(i, l, sizeof l));
+	fprintf(stderr, "    my sets: set %d saved (shield %u, slot 1 weapon %u)\n", i + 1, s.shield, RD32(p + PSN_SLOTS + 8));
+}
+static void psn_set_load(int i, char *msg, size_t n) {
+	psn_sets_read();
+	if (!psn_sets[i].used) { snprintf(msg, n, "Set %d is empty.", i + 1); return; }
+	char t[48], l[112]; psn_set_label(i, l, sizeof l);
+	if (psn_missing_text(&psn_sets[i], t, sizeof t)) { snprintf(msg, n, "%s not loaded: you're missing %s.", l, t); return; }
+	if (!psn_save_gear(psn_player())) { snprintf(msg, n, "Couldn't read your equipment; %s not loaded.", l); return; }
+	if (psn_set_pending >= 0) return;   /* (the one before still waits for the game's next frame) */
+	psn_set_loading = psn_sets[i];
+	__atomic_store_n(&psn_set_pending, i, __ATOMIC_RELEASE);
+	snprintf(msg, n, "%s loaded.", l);
+}
+static void psn_set_rename(int i, const char *name, char *msg, size_t n) {
+	psn_sets_read();
+	if (!psn_sets[i].used) return;
+	const PsnSet old = psn_sets[i];
+	char *to = psn_sets[i].name; const size_t max = sizeof psn_sets[i].name;
+	while (*name == ' ') name++;
+	size_t len = strlen(name);
+	while (len && name[len - 1] == ' ') len--;
+	if (len >= max) { len = max - 1; while (len && ((unsigned char)name[len] & 0xc0) == 0x80) len--; }   /* (never half a character) */
+	memset(to, 0, max); memcpy(to, name, len);
+	if (!memcmp(to, old.name, max)) { msg[0] = 0; return; }
+	if (!psn_sets_write()) { psn_sets[i] = old; snprintf(msg, n, "Couldn't write MySets\\sets.bin."); return; }
+	if (len) snprintf(msg, n, "Set %d is now called %s.", i + 1, to); else snprintf(msg, n, "Set %d has no name of its own now.", i + 1);
+	fprintf(stderr, "    my sets: set %d renamed\n", i + 1);
+}
+static void psn_set_remove(int i, char *msg, size_t n) {
+	psn_sets_read();
+	if (!psn_sets[i].used) return;
+	const PsnSet old = psn_sets[i]; char l[112]; psn_set_label(i, l, sizeof l);
+	memset(&psn_sets[i], 0, sizeof psn_sets[i]);
+	if (!psn_sets_write()) { psn_sets[i] = old; snprintf(msg, n, "Couldn't write MySets\\sets.bin."); return; }
+	snprintf(msg, n, "%s deleted.", l);
+	fprintf(stderr, "    my sets: set %d deleted\n", i + 1);
+}
+static void psn_set_apply(Cpu *cpu) {
+	const int i = __atomic_load_n(&psn_set_pending, __ATOMIC_ACQUIRE);
+	if (i < 0) return;
+	const PsnSet set = psn_set_loading, *s = &set; char t[48];
+	__atomic_store_n(&psn_set_pending, -1, __ATOMIC_RELEASE);
+	const uint32_t p = psn_player(), g = psn_save_gear(p);
+	if (!g || !psn_object(PSN_EQUIP) || psn_missing_text(s, t, sizeof t)) {
+		fprintf(stderr, "    my sets: set %d not loaded: %s\n", i + 1, g ? "not all of it is carried" : "the save's copy of the gear doesn't match the player's");
+		return;
+	}
+	for (uint32_t k = 0; k < 6; k++) {
+		uint32_t w[8]; memcpy(w, s->slots + k * PSN_SLOT, sizeof w);
+		const uint32_t c = g + 4 + k * PSN_SAVE_SLOT;
+		WR32(c, w[2]); WR32(c + 0x04, w[4]); WR32(c + 0x0c, w[5]); WR32(c + 0x14, w[6]); WR32(c + 0x1c, w[7]);
+	}
+	guest_call(cpu, 0x81429e3eu, 0, 0);
+	guest_call(cpu, 0x818f6c94u, RD32(PSN_EQUIP), 0);
+	WR32(g, s->shield);
+	guest_call(cpu, 0x812dc40cu, 0, 0);
+	fprintf(stderr, "    my sets: set %d loaded (frame %llu): shield %u, player's %u; weapons", i + 1, (unsigned long long)display_frames(),
+	        s->shield, RD32(p + PSN_SHIELD));
+	for (uint32_t k = 0; k < 6; k++) fprintf(stderr, " %u", RD32(p + PSN_SLOTS + k * PSN_SLOT + 8));
+	fprintf(stderr, "%s\n", psn_save_gear(p) ? "" : " -- the save's copy doesn't match the player's");
+}
+static const OverlayMySets psn_mysets_ops = { psn_set_describe, psn_set_save, psn_set_load, psn_set_rename, psn_set_remove };
+
+void recomp_hook_psn_mysets_menu(Cpu *c) {
+	/* a choice counts once: not again on the next frame (in case the game asks while the flag stays set) */
+	static int was = -1; static uint64_t at;
+	const uint32_t ev = c->r[1];
+	const uint64_t f = display_frames();
+	const int chosen = ev && RD8(ev + 0x94), pos = chosen ? (int)RD32(ev + 0x20) : -1;
+	const int again = pos == was && f - at <= 1;
+	if (chosen) { was = pos; at = f; }
+	if (!chosen || again) return;
+	fprintf(stderr, "    my sets: Equipment menu entry %d chosen (frame %llu)\n", pos, (unsigned long long)f);
+	if (pos == 4) { psn_mysets_menu_obj = c->r[0]; overlay_mysets_open(&psn_mysets_ops); }
+}
+/* Once the pop-up has closed: the top list locks itself when an entry is chosen and waits for that entry's page, and
+ * My Sets has none -- the first test left the player stuck in the menu. fn_814e474e(menu) is the game's own way back
+ * to the top list (as from a page: fn_814e1620(menu, 1), then the page "EquipTop"), run here on the game's thread from
+ * the per-frame task (psn_frame_rate). */
+static void psn_mysets_frame(Cpu *c) {
+	psn_set_apply(c);
+	const uint32_t m = psn_mysets_menu_obj;
+	if (!m || overlay_mysets_showing()) return;
+	psn_mysets_menu_obj = 0;
+	fprintf(stderr, "    my sets: pop-up closed, back to the Equipment menu's top list (menu %#x, frame %llu)\n", m, (unsigned long long)display_frames());
+	guest_call(c, 0x814e474eu, m, 0);
+}
+
+/*
  * 60 fps (2026-11-19; docs/psnova/60fps-sites.md, docs/psnova/frame-rate.md). The engine is built for 60: its vsync
  * object T = *0x82474314 is constructed with T+0xcc = 60 (fn_81a242bc), and the frame limiter fn_81a24692 waits
  * uidiv(60, T+0xcc) vblanks. One boot-time function, fn_8178c3e4, sets this game to 30 (`movs r1,#0x1e; str.w r1,
@@ -236,7 +497,7 @@ void recomp_hook_psn_heap_full(Cpu *c) {
  */
 void psn_icons_frame(void);   /* buttons.c */
 void recomp_hook_psn_frame_rate(Cpu *c) {
-	(void)c;
+	psn_mysets_frame(c);
 	psn_icons_frame();
 	psn_slot_frame();
 	psn_cursor_frame();

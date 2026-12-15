@@ -33,6 +33,21 @@ Based on Phantasy Star Nova Recomp 0.1.0 Beta 4. Each changed source file has a 
   translated only the story cast's rows of `NpcBaseParameter.csv` (`key50..`). It now translates every row, and
   `names.json` has the 323 crew names (romanized here; no official English exists for most). (`build_text.py`,
   `names.json`)
+- **My Sets:** the Equipment menu has a fifth entry, **My Sets**, that opens a pop-up of six sets. A set
+  keeps the six weapon slots (each weapon with its Photon Arts or techniques) and the shield, in `MySets\sets.bin`.
+  Costumes aren't items in this game and the sub palettes hold item counts, so neither is in a set. Each set shows when it
+  was saved and can have a name of its own (**Rename**, typed on the keyboard); saving over a set keeps its name.
+  **Delete** asks for a second press within four seconds. A set loads only when
+  all of its weapons and its shield are carried; otherwise its row says what is missing, **Load** is greyed out and
+  nothing is touched (the game's own routine would leave the old weapon in the slot with the set's arts on it). Load
+  writes the set into the save's record of what is equipped (`*0x82493eac + 0x3a068`) and runs the game's own routines on
+  its main thread: `fn_81429e3e` (equip the six slots from the save), `fn_818f6c94`, then `fn_812dc40c` for the shield.
+  What is carried is the save's table of 200 items at `+0x30`; an item is matched by its own number and its kind. The
+  entry is added to the menu's layout `widgetequip.lua` by the English build (new `build_menus`, with `lua51.py` to read
+  and write the game's Lua 5.1 scripts); its label is the game's unused message 40001, now "My Sets". New hook
+  `psn_mysets_menu` on the top list's handler `fn_814e4190`, which ignores any entry past the fourth; closing the pop-up
+  gives the list back with the game's `fn_814e474e`. (`build_text.py`, `lua51.py`, `messages.json`, `hooks.c`,
+  `pack.toml`: needs a full recompile; `overlay.cpp`, `overlay.h`)
 - **Your Music:** your own songs during quests, where Nova plays nothing outside its battles. Put MP3, FLAC, M4A / AAC,
   WAV or WMA files in the `Music` folder beside the game. **Random** plays them all shuffled; **Per quest** plays a
   quest's own folder, `Music\Quests\<quest number>` (six digits, `010010 First Landing Battle`, so the story's quests

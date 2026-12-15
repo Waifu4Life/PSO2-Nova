@@ -1,3 +1,4 @@
+/* Modified for PSO2-Nova on 2026-12-14 (a fork of Phantasy Star Nova Recomp 0.1.0 Beta 4): see CHANGES.md. */
 /*
  * The in-game overlay menu: a C API in front of host/overlay.cpp, the one C++ file in this project
  * (Dear ImGui, third_party/imgui/). Everything else in host/ stays plain C and reaches
@@ -25,6 +26,19 @@ void overlay_toast(const char *msg, double seconds);   /* (no title) */
 /* Save and name-entry prompts own input while the guest polls.
  * The window forwards events to the overlay, releases mouse capture and neutralizes gameplay input. */
 int overlay_dialog_active(void);
+/* PSO2-Nova (2026-12-14): the My Sets pop-up, opened from the game's Equipment menu (any thread). The pack's calls, each
+ * writing a line for the pop-up into msg: describe (a set's own name, empty
+ * without one, and its line; 0: empty, 1: can be loaded, 2: can't be), save, load, set_name (an empty name: none) and erase.
+ * Input is the pop-up's while it shows, as for the save dialog (overlay_dialog_active). */
+typedef struct {
+	int (*describe)(int set, char *name, size_t nn, char *msg, size_t n);
+	void (*save)(int set, char *msg, size_t n);
+	void (*load)(int set, char *msg, size_t n);
+	void (*set_name)(int set, const char *name, char *msg, size_t n);
+	void (*erase)(int set, char *msg, size_t n);
+} OverlayMySets;
+void overlay_mysets_open(const OverlayMySets *ops);
+int overlay_mysets_showing(void);   /* 1 from the open request until the pop-up is closed and its button let go */
 
 /* once, after the SDL_GPUDevice (and, in windowed mode, the SDL_Window) exist. `window` is the real
  * window in interactive mode, or NULL for a headless one-shot render (RECOMP_OVERLAY_DUMP below) --
@@ -111,7 +125,8 @@ int overlay_draws_hud(void);
  * the full menu on that page (Display, Performance, Game, Controls, Help); "bar" the menu bar slid
  * down; "Game", "View", "Controls" or "Help" the bar with that menu open; "toast" the first-launch
  * hint with the pull tab; "intro", "intro:pad" or "intro:touch" the touch card with that device
- * highlighted, and after it "@<seconds>" that moment of its demonstration's loop; "quit" the quit card; "layout" the layout card. */
+ * highlighted, and after it "@<seconds>" that moment of its demonstration's loop; "quit" the quit card; "layout" the layout card;
+ * "mysets" and "mysets-rename" the My Sets pop-up with example sets. */
 void overlay_render_forced(SDL_GPUDevice *device, SDL_GPUTexture *target, uint32_t w, uint32_t h, const char *ui);
 
 #ifdef __cplusplus
