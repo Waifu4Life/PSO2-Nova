@@ -1,6 +1,8 @@
 # Never commit the game, Sony firmware, saves or builds: they are not ours to share.
 NovaData/
 Required Files/
+# Nor your own songs (Your Music).
+/Music/
 *.pkg
 *.vpk
 *.PUP
