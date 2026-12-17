@@ -2,7 +2,7 @@
 
 Based on Phantasy Star Nova Recomp 0.1.0 Beta 4. Each changed source file has a notice at its top.
 
-## Version 2 (2026-12-11, in testing)
+## Version 1.00 (2026-12-16): the first public release
 
 - **New F10 Controls page:** Mouse Look, Mouse Sensitivity, Mouse Wheel for D-Pad Up & Down, Confirm Button (bottom or
   right face button), Controller Button Names (PlayStation, Xbox or Nintendo), then one table where every PS Vita control
@@ -33,6 +33,16 @@ Based on Phantasy Star Nova Recomp 0.1.0 Beta 4. Each changed source file has a 
   translated only the story cast's rows of `NpcBaseParameter.csv` (`key50..`). It now translates every row, and
   `names.json` has the 323 crew names (romanized here; no official English exists for most). (`build_text.py`,
   `names.json`)
+- **Quest briefings in full:** more than 100 quests showed only the client, the party or the time limit, where the
+  Japanese also explains the mission. 114 briefings are now translated in full from the Japanese. (`messages.json`,
+  `reference-widths.json`)
+- **Better English wording:** about 4,970 English messages were corrected: the whole main story, the crew's side events
+  and epilogues, the story recaps, loading tips, crew requests, quest briefings, operator chatter and material
+  descriptions. Lines that made no sense were translated again from the Japanese. Each name now has one spelling (Delta
+  Valiant, Vice Captain Raven, Steel Wastelands, Large Spire, Jhad Banther and the other enemies). "Gran" stays: it is the
+  game's own word. Not read line by line: the camp conversations, the newer operator chatter and most menus, where only
+  clear errors found by pattern were fixed. `reference-widths.json` has the new lines' widths, taken from the Japanese
+  boxes where the old English lines were narrower. (`messages.json`, `reference-widths.json`)
 - **My Sets:** the Equipment menu has a fifth entry, **My Sets**, that opens a pop-up of six sets. A set
   keeps the six weapon slots (each weapon with its Photon Arts or techniques) and the shield, in `MySets\sets.bin`.
   Costumes aren't items in this game and the sub palettes hold item counts, so neither is in a set. Each set shows when it
@@ -86,7 +96,7 @@ Based on Phantasy Star Nova Recomp 0.1.0 Beta 4. Each changed source file has a 
   reference tables, and the first-run touch tutorial. Alt + mouse click and a DualShock/DualSense touchpad still touch the
   screen. (`overlay.cpp`, `window.c`)
 
-## Version 1 (2026-12-10)
+## First test build (2026-12-10), included in 1.00
 
 - **Freeze after the prologue:** the game's texture memory is 160 MB instead of 96 MB, so the loading screen after the
   prologue's last cutscene no longer hangs. (`hooks.c`, `pack.toml`)

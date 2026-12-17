@@ -1,14 +1,60 @@
 # PSO2-Nova
 
-**Version 1, based on Phantasy Star Nova Recomp 0.1.0 Beta 4**
+**Version 1.00, based on Phantasy Star Nova Recomp 0.1.0 Beta 4**
 
-PSO2-Nova is an unofficial fork of [Phantasy Star Nova Recomp](https://github.com/aggc01/phantasy-star-nova-recomp) by aggc01, which is based on [Project Nativ](https://github.com/TheLostPantheon/nativ). Its goal is to bring *Phantasy Star Nova* closer to *Phantasy Star Online 2* in controls and features. It is not made or endorsed by SEGA, or by the authors of those projects: please report problems with PSO2-Nova to PSO2-Nova, not to them. What differs from the original is listed in [CHANGES.md](CHANGES.md).
+PSO2-Nova plays the Japanese PS Vita release of *Phantasy Star Nova* on a Windows PC, in English, from your own game files, and brings it closer to *Phantasy Star Online 2* in controls and features. You extract the release, run one setup program and point it at your copy of the game. Setup builds the game on your PC and creates **Phantasy Star Nova.exe**.
 
-The original project's automatic updates are turned off here, because they would replace this fork's changes.
+**No game files are included.** You need your own copy of the game: see [What you need](#what-you-need).
 
-Play the Japanese PS Vita release of *Phantasy Star Nova* on a Windows PC from your own game files. You extract this release, run one setup program, and point it at your copy of the game. Setup builds the game on your PC, applies the English localization and the graphics and performance enhancements, and creates **Phantasy Star Nova.exe**.
+PSO2-Nova is an unofficial fork of [Phantasy Star Nova Recomp](https://github.com/aggc01/phantasy-star-nova-recomp) by aggc01, which is based on [Project Nativ](https://github.com/TheLostPantheon/nativ). It is not made or endorsed by SEGA, or by the authors of those projects. Please report problems with PSO2-Nova to PSO2-Nova, not to them.
 
-English is on by default and covers the menus, dialogue, UI art and movie subtitles that are implemented so far. Some lines and screens are still Japanese. To go back to the original Japanese game, open **F10 → Game → Language**, choose **Original**, and restart the game.
+**On this page:** [What PSO2-Nova adds](#what-pso2-nova-adds) · [What you need](#what-you-need) · [Setup](#setup) · [Controls](#controls) · [My Sets](#my-sets) · [Your Music](#your-music) · [Saves and settings](#saves-settings-and-logs) · [If setup stops](#if-setup-stops) · [Credits](#credits-and-licenses)
+
+## What PSO2-Nova adds
+
+These are the changes from Phantasy Star Nova Recomp 0.1.0 Beta 4. The technical details are in [CHANGES.md](CHANGES.md).
+
+### Equipment
+- **My Sets:** a new entry in the game's Equipment menu that saves and loads six equipment sets. Each set keeps your six weapon slots, with their Photon Arts and techniques, and your shield. You can name, overwrite and delete sets.
+
+### Controls
+- **One Controls page for everything:** every PS Vita button and every PSO2-Nova action can have its own key or mouse button and its own controller button, in **F10 → Controls**.
+- **Real mouse look:** the mouse turns the camera by exactly how far you move it, with no speed limit.
+- **All ten item slots on a controller:** hold the **Item Slot Macro Button** and press a button to use that slot. Number keys 1–9 and 0 do the same on a keyboard. Hold the key or button to charge a technique.
+- **The touch screen's actions on keys and buttons:** over-the-shoulder (TPS) view, map zoom, and moving and using the item cursor.
+- **Confirm with either button:** Circle as in Japan, or Cross. The save screen and the F10 menu follow your choice.
+- **PlayStation, Xbox and Nintendo button pictures** in the game's menus, prompts and battle palettes, matched to your controller.
+- **L and R no longer press other buttons by accident,** as they did in Beta 4.
+
+### Camera and screen
+- **Camera distance:** move the camera closer or further away while you play, from 0.5× to 2.5×.
+- **Field of view:** a slider in F10.
+- **On-screen stats your way:** a Minimal level that shows only the frame rate, in any corner and in six colours.
+- **A readable F10 menu on 4K screens:** it now grows with the screen.
+
+### Your Music
+- **Your own songs during quests,** where Nova is silent outside its battles. Play them shuffled, or give every quest its own folder. See [Your Music](#your-music).
+
+### English
+- **Corrected wording:** about 4,970 messages were fixed or translated again from the Japanese. That covers the whole main story, the crew's side events, story recaps, loading tips, crew requests, radio chatter and material descriptions. Names are now spelled the same way everywhere.
+- **Full quest briefings:** 114 briefings now explain the mission, as the Japanese does. Most of them had shown only the client, the party or the time limit.
+- **English crew names:** all 323 crew members woken from Cold Sleep have their names in English letters.
+- **Clean letters:** the dark cuts through English text are gone.
+
+### Fixes
+- **The freeze after the prologue** is fixed: the loading screen after its last cutscene no longer hangs.
+- **The full-screen map can be closed** without a touch screen.
+
+### Setup
+- **More kinds of game copies work:** VPK files, extracted folders, game card dumps and fan-translated copies, as well as PKG files.
+
+Everything else comes from the original project: high internal resolutions, 60 FPS, the English localization and movie subtitles, save backups, PS Vita save import, and bloom and brightness sliders.
+
+**Known limits**
+- Some lines and screens are still in Japanese, and the tutorial pictures still show PlayStation buttons.
+- The camp conversations, the newer radio chatter and most menus were only checked for clear mistakes, so a few odd lines may remain.
+- The frame rate stops at 60 FPS, and there is no widescreen. The original project added both in its 0.2.0 Beta, which PSO2-Nova doesn't include yet.
+- Programs that limit the frame rate, such as the NVIDIA App or RivaTuner, can make the game very slow. Turn them off for this game.
 
 ## Supported game versions
 
@@ -35,11 +81,12 @@ Other versions and other title IDs are not supported. Setup checks the original 
   - **A VPK or an extracted game folder** of the base game 1.00 (for example a dump of your game card), plus the update 1.05 as a PKG, VPK or folder. A card dump made on the console from memory (Vitamin and similar tools) holds the base program as the console loaded it, not the original file. Setup accepts that one difference, because update 1.05 brings its own program, which must be the original. The base game's data must still be unmodified, and the dump tool's own module (`steroid.suprx`) is left out.
 - Your game's **license**: the `work.bin` (or a `.rif`) for *Phantasy Star Nova*. Most PKG files do not carry one. If the base-game PKG already has a license inside it, setup uses that and you can leave the field empty. A decrypted VPK or folder needs no license; an encrypted one uses the `sce_sys\package\work.bin` inside it.
 - **Vita system software 3.74** as `PSVUPDAT.PUP`. Setup uses it to prepare five system modules the game needs. [PlayStation's download page](https://www.playstation.com/en-us/support/hardware/psvita/system-software/)
+
 The English font comes with the release: **Noto Sans ExtraCondensed Medium** (SIL Open Font License, in `localization\fonts`).
 
 ## Setup
 
-1. **Extract** the whole release to a folder you can write to, such as `C:\Games\Phantasy Star Nova`. Do not run setup from inside the zip.
+1. **Extract** the whole release to a folder you can write to, such as `C:\Games\PSO2-Nova`. Do not run setup from inside the zip.
 2. Open **Setup Phantasy Star Nova.exe**.
 3. Choose your game files (see the table below), your **Game license**, and `PSVUPDAT.PUP`.
 4. **English font (optional).** Leave it empty for the included font. **Use Segoe UI** picks Windows' own font, and **Browse…** takes any `.ttf` or `.otf`. Each font gets its own size, so the text fits the game's boxes. If you copied Glenth Regular (`glenthregular.ttf`) into `localization\fonts` for an earlier release, it stays your font.
@@ -72,24 +119,76 @@ Windows or your antivirus may ask about the program you just built, because it w
 
 ## Playing
 
-The first launch uses English at 4× internal resolution and a 60 FPS target. It starts with a card that explains how touch input works on a PC. Press **Esc** to skip it. Press **F10** at any time to open the overlay, where you can change the controls, resolution, frame rate and language.
-
-**Keyboard and mouse** (change them in F10 → Controls)
-
-| Action | Key |
-| --- | --- |
-| Start / Select | Enter / Tab |
-| Confirm (Circle) / Cancel (Cross) | C / Space |
-| Square / Triangle | F / E |
-| L / R | Q / R (or the right / left mouse button) |
-| Move | W A S D |
-| D-pad | Arrow keys |
-| Camera | Mouse |
-| Overlay | F10 |
-
-**Controller**: plug in an Xbox-style pad at any time. The default **Auto** input mode follows the device you used last, so you can swap between controller and keyboard and mouse without changing a setting. In the game, **B / Circle** confirms and **A / Cross** cancels, as in the original Japanese game. The PC save and load picker is the opposite: **A / Cross** selects and **B / Circle** goes back. The left and right triggers act as L and R. The left stick moves and the right stick looks.
+The first launch uses English at 4× internal resolution and a 60 FPS target. Press **F10** at any time to open the overlay, where you can change the controls, picture, sound and language. To go back to the Japanese game, open **F10 → Game → Language**, choose **Original**, and restart the game.
 
 **Character names** can be typed on the keyboard, or entered with the controller on the on-screen grid.
+
+## Controls
+
+Change any of these in **F10 → Controls**. The game follows the device you used last, so you can swap between a controller and keyboard and mouse at any time. The **Controller Button Names** setting on that page shows your controller's own names.
+
+### The game's buttons
+
+| PS Vita control | Keyboard and mouse | Controller (Xbox names) |
+| --- | --- | --- |
+| Left stick (move) | W A S D | Left stick |
+| Right stick (camera) | Mouse | Right stick |
+| Cross | Space | A |
+| Circle (confirms by default) | E | B |
+| Square | Left mouse button | X |
+| Triangle | Right mouse button | Y |
+| L | Q | LT |
+| R | Left Shift | RT |
+| D-pad | Arrow keys | D-pad |
+| Start | Esc | Menu |
+| Select | Tab | View |
+
+### PSO2-Nova's actions
+
+| Action | Keyboard and mouse | Controller (Xbox names) |
+| --- | --- | --- |
+| Use item slots 1–10 | 1–9, 0 | Item Slot Macro Button + a button (below) |
+| Item Slot Macro Button | – | Left stick click |
+| TPS View (over the shoulder) | P | Right stick click |
+| Item Cursor Left | G | D-pad left |
+| Item Cursor Activation (use the item) | H | LB |
+| Map Zoom | M | none until you set one |
+| Camera Zoom In / Out | Page Up / Page Down | Item Slot Macro Button + right stick up / down |
+| Your Music On / Off | N | Item Slot Macro Button + Menu |
+| On-screen stats | F1 | – |
+| F10 menu | F10 | Guide, or View + Menu |
+
+**The Item Slot Macro Button:** hold it, then press
+
+| RT | A | B | Y | X | D-pad left | D-pad up | D-pad right | D-pad down | LT |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| slot 1 | slot 2 | slot 3 | slot 4 | slot 5 | slot 6 | slot 7 | slot 8 | slot 9 | slot 10 |
+
+Hold **Alt** to free the mouse cursor and click as a finger on the touch screen. A DualShock 4's or DualSense's touchpad touches the screen too.
+
+## My Sets
+
+Open the game's **Equipment** menu and choose **My Sets**. Each of the six sets has these buttons:
+
+- **Save** keeps what you have equipped now: the six weapon slots, each with its Photon Arts or techniques, and the shield. Saving over a set keeps its name.
+- **Load** equips the set. You must be carrying all of its weapons and its shield. If something is missing, the set says what, and nothing is changed.
+- **Rename** lets you type a name on the keyboard.
+- **Delete** asks you to press it a second time.
+
+Costumes and the item palettes aren't part of a set. The sets are kept in `NovaData\Player\MySets`.
+
+## Your Music
+
+1. Put your songs in the **Music** folder beside the game. MP3, FLAC, M4A / AAC, WAV and WMA files work. **F10 → Game** has a button that opens the folder.
+2. Start a quest. Your songs play until the quest ends.
+
+In **F10 → Game** you can choose:
+
+- **Random** plays all your songs, shuffled. **Per quest** plays the songs in that quest's own folder, such as `Music\Quests\010010 First Landing Battle`. If that folder is empty, it plays your other songs.
+- **The game's battle music:** keep it only for bosses and Gigantes (the default), or for every battle. Your songs fade out while it plays.
+- **Volume,** which starts at 20%.
+
+Your songs also fade out for cutscenes, movies, the camp and the results screen. Press **N** to turn them off and on. Your game files are never changed. No songs are included.
 
 ## Saves, settings and logs
 
@@ -98,6 +197,8 @@ Everything that is yours lives in **`NovaData\Player`** inside the release folde
 | What | Where |
 | --- | --- |
 | Saves | `NovaData\Player\savedata0` |
+| My Sets | `NovaData\Player\MySets` |
+| Your songs | `Music` |
 | Save backups and deleted saves | `NovaData\Player\save_backups`, `NovaData\Player\deleted_saves` |
 | Settings | `NovaData\Player\settings.ini` |
 | Graphics debug captures (F12) | `NovaData\Player\captures` |
@@ -106,35 +207,24 @@ Everything that is yours lives in **`NovaData\Player`** inside the release folde
 | Setup logs | `NovaData\installs\<build-id>\logs` (the **Open setup logs** button opens them) |
 | The latest setup attempt | `NovaData\setup-attempt.json` |
 | Support reports you exported | `NovaData\Reports` |
-| Downloaded updates (checked, then unpacked) | `NovaData\Updates` |
 
-Your game files are only read, never changed. The saves use the game's own save format. To move to another PC, copy the `NovaData\Player` folder.
+Your game files are only read, never changed. The saves use the game's own save format. To move to another PC, copy the `NovaData\Player` folder, and `Music` if you use it.
 
 ## Resuming, updating and rolling back
 
-Run **Setup Phantasy Star Nova.exe** again to resume an interrupted setup. Finished stages are skipped. Your saves and settings in `NovaData\Player` are kept, and your game files stay where you chose them.
+**Resuming:** run **Setup Phantasy Star Nova.exe** again to continue an interrupted setup. Finished stages are skipped.
 
-**Updates inside the game folder.** When update checks are on in your release, Setup asks the update feed when it opens, and the game's launcher asks after you quit normally, **at most once a day** between them. The **Updates** panel in Setup shows what a newer release changes before anything is downloaded: the version, the notes, the download size and how much has to be rebuilt:
+**Updating:** download the new PSO2-Nova release, close the game, extract the release over your old folder and run Setup again. Your saves, settings, sets and songs are kept. The game is rebuilt beside your working build and switched on only when it is complete, so a setup that stops leaves you with the build you were playing. This needs room for a second build, about 14 GB.
 
-| The update changes | Setup rebuilds | About |
-| --- | --- | --- |
-| English menus and dialogue | only the English text archive | a few minutes |
-| English movie subtitles | only the English movie archive | about ten minutes |
-| The game's engine | the game itself, from the game data already on your PC | about half an hour |
+Don't extract a release of the original Phantasy Star Nova Recomp over PSO2-Nova: it would replace this project's changes. Its automatic updates are turned off here for the same reason.
 
-Nothing is installed until you click **Install update**, and the game has to be closed. The new build is made next to your working one and only switched on when it is complete and checked, so a stopped or failed update leaves the build you were playing untouched. **Check for updates** asks the feed again right away. With no connection the check fails quietly and the game starts as usual. Updates are signed: Setup checks the signature and every download's SHA-256 before it unpacks or runs anything, and ignores an older release than one it already took. Changes to Setup's own programs, the bundled Python or the build tools come only with a new release download: extract it over the old folder and run setup as before.
-
-Setup keeps your **previous build** as well as the current one. If a new build misbehaves, close the game and click **Roll back** to go back to the earlier one (click it again to return). Your saves and settings are never touched. An update needs room for a second build on the release drive: Setup works out the figure (about 8 GB) and checks it before it downloads anything.
-
-If update checks are off ("Update checks are off in this release"), the release you have does not point at a feed yet. Everything else works the same.
-
-An update that only changes English text or movies rebuilds them with the font you chose (or the included one). If Setup cannot find a font you chose, it says so and leaves the installed game alone: choose it again in the Font field, or clear the field for the included font, and click **Install update** again. If your installed build was made by an earlier version of Setup, run **Build and install** once with your game files first; after that, updates reuse your build.
+**Rolling back:** Setup keeps your previous build. If a new one misbehaves, close the game and click **Roll back** in Setup. Click it again to return.
 
 ## If the game or setup has a problem: support reports
 
 Click **Export support report** in Setup, at any time, even before the first successful install. The window also offers it when setup fails, and the game's launcher offers it when the game fails to start, crashes or closes abnormally (a normal quit stays quiet). Setup writes a ZIP to `NovaData\Reports` and shows where it is. **Nothing is sent anywhere**: you decide whether to share the file.
 
-The report holds a readable summary (release and build numbers, Windows and graphics card, your graphics and input settings), what the latest setup attempt did and where it stopped, whether the game last ended normally, crashed or was interrupted, and short excerpts of the setup and game logs. It also says which build you can still play when an update failed. Your user name, folder paths, the names of the files you chose and any license values are replaced with markers such as `<path>`, and setup refuses to write a report that still contains them. It never holds saves, game files, packages, licenses, fonts, screenshots or memory dumps.
+The report holds a readable summary (release and build numbers, Windows and graphics card, your graphics and input settings), what the latest setup attempt did and where it stopped, whether the game last ended normally, crashed or was interrupted, and short excerpts of the setup and game logs. Your user name, folder paths, the names of the files you chose and any license values are replaced with markers such as `<path>`, and setup refuses to write a report that still contains them. It never holds saves, game files, packages, licenses, fonts, screenshots or memory dumps.
 
 From a command prompt: `"Setup Phantasy Star Nova.exe" --export-report`.
 
@@ -156,14 +246,12 @@ From a command prompt: `"Setup Phantasy Star Nova.exe" --export-report`.
 | Required files are missing or empty (folders) | Copy the listed files from your dump into the matching folder, then run setup again. |
 | The firmware is not the supported file | Download `PSVUPDAT.PUP` for system software 3.74 from the PlayStation page above. |
 | Not enough free space | Free up space on the release drive and run setup again. |
-| The update needs more free space | An update makes a second build before it switches. Free up the space it names. Nothing was downloaded and your build is untouched. |
-| Close Phantasy Star Nova, then try again | An update or roll back only runs while the game is closed. |
-| The update does not match the signed manifest, or its signature does not match | The download was damaged or changed. It was deleted and nothing was installed. Try again later; if it keeps happening, do not install it and send a support report. |
-| The installed build was made before build records were kept | Run **Build and install** once with your game files. After that, updates reuse your build. |
-| The English text font was not found | Choose the font again in the Font field, or clear the field for the included font, then click **Install update** again. If the included font itself is missing, extract the release again. |
+| The English text font was not found | Choose the font again in the Font field, or clear the field for the included font, then click **Build and install** again. If the included font itself is missing, extract the release again. |
 | The new build is ready, but the game is running | Close the game and run setup again to switch to it. |
 | A stage failed | The message names the log. **Open setup logs** shows the folder. |
 
 ## Credits and licenses
+
+PSO2-Nova by Waifu4Life. It is built on **Phantasy Star Nova Recomp** by aggc01 and **Project Nativ** by TheLostPantheon, and it would not exist without them.
 
 PSO2-Nova is free software under the GNU General Public License, version 2 or (at your option) any later version, like the projects it is based on. The license is in `engine\LICENSE`. The English text started from Arks-Layer's fan translation. Third-party software is listed in `engine\THIRD_PARTY.md`, and the toolchain and FFmpeg notices are in `engine\release\TOOLCHAIN.md`. The font's attribution is in `localization\fonts\ATTRIBUTION.md` and its license in `localization\fonts\OFL.txt`. *Phantasy Star Nova* is the property of its owners. This project does not include any game files.

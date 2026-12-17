@@ -3,6 +3,8 @@ NovaData/
 Required Files/
 # Nor your own songs (Your Music).
 /Music/
+# Nor the release ZIPs: they go on GitHub's Releases page.
+/Build History/
 *.pkg
 *.vpk
 *.PUP
