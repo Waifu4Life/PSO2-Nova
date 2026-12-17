@@ -24,7 +24,6 @@ These are the changes from Phantasy Star Nova Recomp 0.1.0 Beta 4. The technical
 - **The touch screen's actions on keys and buttons:** over-the-shoulder (TPS) view, map zoom, and moving and using the item cursor.
 - **Confirm with either button:** Circle as in Japan, or Cross. The save screen and the F10 menu follow your choice.
 - **PlayStation, Xbox and Nintendo button pictures** in the game's menus, prompts and battle palettes, matched to your controller.
-- **L and R no longer press other buttons by accident,** as they did in Beta 4.
 
 ### Camera and screen
 - **Camera distance:** move the camera closer or further away while you play, from 0.5× to 2.5×.
@@ -41,20 +40,10 @@ These are the changes from Phantasy Star Nova Recomp 0.1.0 Beta 4. The technical
 - **English crew names:** all 323 crew members woken from Cold Sleep have their names in English letters.
 - **Clean letters:** the dark cuts through English text are gone.
 
-### Fixes
-- **The freeze after the prologue** is fixed: the loading screen after its last cutscene no longer hangs.
-- **The full-screen map can be closed** without a touch screen.
-
 ### Setup
 - **More kinds of game copies work:** VPK files, extracted folders, game card dumps and fan-translated copies, as well as PKG files.
 
 Everything else comes from the original project: high internal resolutions, 60 FPS, the English localization and movie subtitles, save backups, PS Vita save import, and bloom and brightness sliders.
-
-**Known limits**
-- Some lines and screens are still in Japanese, and the tutorial pictures still show PlayStation buttons.
-- The camp conversations, the newer radio chatter and most menus were only checked for clear mistakes, so a few odd lines may remain.
-- The frame rate stops at 60 FPS, and there is no widescreen. The original project added both in its 0.2.0 Beta, which PSO2-Nova doesn't include yet.
-- Programs that limit the frame rate, such as the NVIDIA App or RivaTuner, can make the game very slow. Turn them off for this game.
 
 ## Supported game versions
 
